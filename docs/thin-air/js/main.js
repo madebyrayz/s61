@@ -174,6 +174,16 @@ canvas.addEventListener('pointermove', (e) => {
   if (ui.erase) eraseAt(e.clientX, e.clientY);
   else strokeAdd(penOf(0), 'mouse', e.clientX, e.clientY, 0);
 });
+// Move on: scroll (or two-finger swipe on a trackpad) over a 3D object resizes it
+canvas.addEventListener('wheel', (e) => {
+  if (!ui.move) return;
+  const o = objectAt(e.clientX, e.clientY);
+  if (!o) return;
+  e.preventDefault();
+  const g = Math.min(4, Math.max(0.25, (o.grow || 1) * Math.exp(-e.deltaY * 0.002)));
+  o.userGrow = (o.userGrow || 1) * g / (o.grow || 1);
+  o.grow = g;
+}, { passive: false });
 addEventListener('pointerup', (e) => {
   if (!mouse) return;
   if (mouse.obj) {
@@ -330,7 +340,7 @@ function toggleMove() {
   ui.move = !ui.move;
   $('b-move').classList.toggle('active', ui.move);
   document.body.classList.toggle('moving', ui.move);
-  showPill(ui.move ? '✋  Move on: pinch or drag a 3D object to carry it' : '✋  Move off: objects stay put, pinching always draws', 0);
+  showPill(ui.move ? '✋  Move on: pinch to carry, pinch with your other hand and pull to resize' : '✋  Move off: objects stay put, pinching always draws', 0);
 }
 function toggleSound() {
   sound.on = !sound.on;
@@ -628,7 +638,7 @@ function pinchPen(hands, now) {
     if (!h.pinch) {
       strokeEnd(pen, h.id);
       if (st.grab) { if (inBin(b.x, b.y)) removeObject(st.grab); else drop(st.grab); st.grab = null; }
-      st.ribbon = false;
+      st.ribbon = false; st.scale = null;
       // ✌️ held a moment rubs out (not while pinching)
       if (h.shape === 'peace' && h.held > 0.25) eraseAt(h.cursor.x, h.cursor.y);
       continue;
@@ -639,6 +649,26 @@ function pinchPen(hands, now) {
       if (o && !o.grabbedBy) { st.grab = o; o.grabbedBy = h.id; }
     }
     if (st.grab) { nudge(st.grab, b.x - ox, b.y - oy); continue; }
+    // resize: while one hand holds an object, pinch with the other hand and pull
+    // apart (bigger) or bring together (smaller), like stretching it between them
+    if (ui.move && !st.scale && (starting || !pen.live[h.id])) {
+      const holder = hands.find((q) => q !== h && hs[q.id]?.grab);
+      if (holder) {
+        const ht = holder.tip || holder.pinchPt;
+        st.scale = { o: hs[holder.id].grab, by: holder.id, d0: Math.max(30, Math.hypot(b.x - ht.x, b.y - ht.y)), g0: hs[holder.id].grab.grow || 1 };
+        strokeEnd(pen, h.id);
+      }
+    }
+    if (st.scale) {
+      const holder = hands.find((q) => q.id === st.scale.by);
+      if (holder && hs[holder.id]?.grab === st.scale.o) {
+        const ht = holder.tip || holder.pinchPt, o = st.scale.o;
+        const g = Math.min(4, Math.max(0.25, st.scale.g0 * Math.hypot(b.x - ht.x, b.y - ht.y) / st.scale.d0));
+        o.userGrow = (o.userGrow || 1) * g / (o.grow || 1);   // remembered when the story re-arranges
+        o.grow = g;
+      }
+      continue;
+    }
 
     const pair = byPerson[pen.id];
     if (ui.crayon && pair && pair.length >= 2) { st.ribbon = true; strokeEnd(pen, h.id); continue; }

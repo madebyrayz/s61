@@ -477,6 +477,9 @@ function separate(dt) {
   }
 }
 
+// turn slowly to face a new direction (instead of flipping round at once)
+const turnTo = (g, a, dt) => { g.rotation.y += (a - g.rotation.y) * Math.min(1, dt * 2.5); };
+
 function animate(o, dt) {
   o.t += dt;
   const t = o.t, age = (performance.now() - o.born) / 1000, g = o.group, h = o.holder;
@@ -508,7 +511,7 @@ function animate(o, dt) {
   // startled: jump, spin, calm down
   o.startle = Math.max(0, o.startle - dt * 0.6);
   const jolt = o.startle * o.startle;
-  if (o.grabbedBy) { g.rotation.y += dt * 1.5; return; }
+  if (o.grabbedBy) return;          // held: it simply follows your hand
 
   const S = o.size, home = o.orbit && objects.includes(o.orbit)
     ? { x: o.orbit.holder.position.x, y: o.orbit.holder.position.y + (o.orbit.model?.half || o.orbit.size) * 0.9, z: o.orbit.holder.position.z } : o.home;
@@ -518,17 +521,17 @@ function animate(o, dt) {
     case 'fly':     // a slow, small loop around its spot, with a gentle bob
       x += Math.sin(t * 0.35) * S * 0.45; y += Math.sin(t * 0.7) * S * 0.12 + Math.sin(t * 5) * 2;
       z += Math.cos(t * 0.35) * S * 0.3;
-      g.rotation.y = Math.cos(t * 0.35) * 0.5; g.rotation.z = Math.sin(t * 5) * 0.04;
+      turnTo(g, Math.cos(t * 0.35) >= 0 ? 0 : Math.PI, dt); g.rotation.z = Math.sin(t * 5) * 0.04;
       break;
     case 'swim':    // drifts a little back and forth, tail wag
       x += Math.sin(t * 0.3) * S * 0.5; y += Math.sin(t * 1.1) * 3;
-      g.rotation.y = Math.cos(t * 0.3) * 0.35; g.rotation.z = Math.sin(t * 4) * 0.03;
+      turnTo(g, Math.cos(t * 0.3) >= 0 ? 0 : Math.PI, dt); g.rotation.z = Math.sin(t * 4) * 0.03;
       break;
     case 'drive': { // rolls slowly to and fro, wheels turning
       o.drive = Math.sin(t * 0.25) * S * 0.6;
       x += o.drive;
       y += Math.abs(Math.sin(t * 7)) * 1;
-      g.rotation.y = Math.cos(t * 0.25) >= 0 ? 0 : Math.PI;
+      turnTo(g, Math.cos(t * 0.25) >= 0 ? 0 : Math.PI, dt);
       break;
     }
     case 'spin':    // suns, stars, wheels: a slow turn
@@ -542,13 +545,13 @@ function animate(o, dt) {
       break;
     case 'walk':    // shifts its weight and looks around, a few steps at most
       x += Math.sin(t * 0.25) * S * 0.25; y += Math.abs(Math.sin(t * 2.5)) * 1.5;
-      g.rotation.y = Math.sin(t * 0.25) * 0.4;
+      turnTo(g, Math.cos(t * 0.25) >= 0 ? 0 : Math.PI, dt);   // faces where it walks
       break;
     case 'still':   // stands still and only breathes (a snowman in the snow)
       g.rotation.z = Math.sin(t * 0.6) * 0.012;
       break;
     default:        // anything else: barely floats and turns a little, to show it's 3D
-      y += Math.sin(t * 0.7) * 3; g.rotation.y = Math.sin(t * 0.25) * 0.3;
+      y += Math.sin(t * 0.7) * 3;    // (no turning around: it just floats a little)
   }
   y += jolt * S * 0.8;
   g.rotation.x = jolt * Math.sin(t * 20) * 0.4;
