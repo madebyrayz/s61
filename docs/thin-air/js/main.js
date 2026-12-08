@@ -54,7 +54,7 @@ resizeWorld();
 
 // ── app state ────────────────────────────────────────────────────────────────
 // crayon = Live 3D (draw 3D tubes; each drawing becomes 3D when finished)
-const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: false, refine: true };
+const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: true, refine: true, body: false };
 let lastGuess = null;    // newest top-5 guesses (for the overlay)
 let selected = null;     // drawing picked with the mouse (Delete removes it)
 const chips = [];        // name labels that fade in after a drawing comes alive
@@ -301,6 +301,7 @@ addEventListener('keydown', (e) => {
   if (k === 'm') toggleSound();
   if (k === 'r') toggleRefine();
   if (k === 'a') toggleClaude();
+  if (k === 'b') { ui.body = !ui.body; showPill(ui.body ? '🧍  Drawings can land on people' : '✎  Drawings stay where you drew them', 0); }
   if (k === 'enter') finishAll();
   if (k === 'v') toggleSight();
   if (k === 'e') toggleErase();
@@ -390,7 +391,9 @@ function loop(now) {
   // 3. LIVE
   tickDying(dt);
   if (!ui.paused) {
-    updateCreatures(dt, { W, H, people: sense.people, hands });
+    // drawings only land on people (hats on heads, birds on shoulders) when
+    // "on bodies" is on (B): otherwise they stay exactly where you drew them
+    updateCreatures(dt, { W, H, people: ui.body ? sense.people : [], hands });
     tickBoil(now);
   }
 

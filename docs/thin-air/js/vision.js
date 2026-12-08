@@ -261,7 +261,10 @@ export function updateVision(now) {
 
   // HANDS: every frame (they drive the pens, so they must be responsive)
   const h = handNet.detectForVideo(video, now);
-  const found = (h.landmarks || []).map((lm, i) => ({ pts: lm.map(map), world: h.worldLandmarks?.[i] }));
+  // only confident hands: a face or a sleeve can look a bit like a hand to
+  // the detector, and those "phantom hands" must never draw
+  const found = (h.landmarks || []).map((lm, i) => ({ pts: lm.map(map), world: h.worldLandmarks?.[i], score: h.handedness?.[i]?.[0]?.score ?? 1 }))
+    .filter((d) => d.score >= 0.8);
   for (const [det, t] of match(handTracks, found, (d) => d.pts[0], W * 0.18)) {
     let track = t;
     if (!track) {
