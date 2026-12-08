@@ -569,9 +569,9 @@ function loop(now) {
     const b = (badges[p.id] ??= { x: a.head.x, y: a.head.y });
     b.x += (a.head.x - b.x) * Math.min(1, dt * 6); b.y += (a.head.y - b.y) * Math.min(1, dt * 6); b.seen = now;
     g.globalAlpha = 0.9; g.fillStyle = colOf(penOf(p.id));
-    g.beginPath(); g.arc(b.x, b.y - 20, 10, 0, 7); g.fill();
+    g.beginPath(); g.arc(b.x, b.y - 48, 10, 0, 7); g.fill();   // (above the Overlay's "person" tag)
     g.globalAlpha = 1; g.fillStyle = '#111'; g.font = '600 11px Inter, system-ui, sans-serif'; g.textAlign = 'center';
-    g.fillText(String(p.num), b.x, b.y - 16);
+    g.fillText(String(p.num), b.x, b.y - 44);
   }
 
   tagRects.length = 0;
