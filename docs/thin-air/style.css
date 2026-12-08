@@ -149,3 +149,8 @@ body.is-paused #pill.on ~ #paused, body.is-paused #paused { top: 56px; }
 #legend li.gm { display: none; }
 body.gesture-mode #legend li.gm { display: flex; }
 body.gesture-mode #legend li.b { display: none; }
+
+/* legend: show the lines for the current pen mode */
+#legend li.gm { display: none; }
+body.gesture-mode #legend li.gm { display: flex; }
+body.gesture-mode #legend li.b { display: none; }

@@ -2,12 +2,13 @@
 // main.js — the conductor. Starts the camera, then runs one loop, ~60× a second:
 //
 //   1. SEE      ask vision.js for hands (with gestures) and people
-//   2. PEN      turn a BUTTON (or gestures) into pen actions.
-//               Button mode (default, the accurate one):
-//                 hold Space, hold the trackpad, hold a presenter clicker,
-//                 or press an AirPods stem  → the fingertip draws
-//                 let go and wait ~2 s       → the drawing comes alive
-//               Gesture mode (G key, hands only):
+//   2. PEN      turn hands into pen actions, for every person at once:
+//               Pinch mode (default, the accurate one):
+//                 🤏 pinch (thumb touches index)  → pen down, draw
+//                 open the fingers                → pen up
+//                 stop drawing for ~2 s           → your drawing comes alive
+//                 ✌️ two fingers (held a moment)  → erase
+//               Gesture mode (G key, the older way):
 //                 ✊ fist pen on/off · ☝️ point draws · ✌️ two fingers erase
 //   3. LIVE     let every creature think and move (creatures.js + effects.js)
 //   4. PAINT    clear the canvas and draw ink, creatures and the overlay
@@ -41,26 +42,14 @@ let selected = null;     // drawing picked with the mouse (Delete removes it)
 const chips = [];        // name labels that fade in after a drawing comes alive
 const ERASER = 30;       // eraser radius in px
 
-// ── the PEN BUTTON ───────────────────────────────────────────────────────────
-// Reading "is the pen touching the paper?" from the shape of a hand is the
-// shakiest part of hand tracking. A real button is 100% reliable, so by
-// default the camera only tells us WHERE the fingertip is, and a button tells
-// us WHEN to draw. Any of these is the button:
-//   • hold the Space bar            • hold the trackpad / mouse button
-//   • hold a presenter clicker key  • press an AirPods stem (press = start a
-//                                     line, press again = stop; double press
-//                                     = bring it to life now)
-const btn = {
-  mode: 'button',   // 'button' or 'gesture' (G switches)
-  held: new Set(),  // which sources are holding the button right now
-  latched: false,   // the AirPods press works like a switch, not a hold
-  hand: null,       // id of the hand that is drawing
-  tip: null,        // the smoothed pen tip (see "lazy brush" in the loop)
-};
-const ALIVE_AFTER = 2.2;   // seconds after the last line before it comes alive
-const isDown = () => btn.held.size > 0 || btn.latched;
-function buttonDown(src) { btn.held.add(src); }
-function buttonUp(src) { btn.held.delete(src); }
+// ── pen mode ─────────────────────────────────────────────────────────────────
+// Telling a fist from a pointing finger is the shakiest thing for hand
+// tracking. A PINCH is the steadiest: two fingertips touching is easy to
+// measure (see vision.js). So by default you draw by pinching, like holding
+// an invisible pen. Every hand of every person draws on its own.
+let penMode = 'pinch';      // 'pinch' or 'gesture' (G switches)
+const ALIVE_AFTER = 2.2;    // seconds without drawing before it comes alive
+const brush = {};           // per hand: the smoothed pen tip ("lazy brush")
 
 // Each PERSON has their own pen and their own unfinished drawing.
 // Person 0 = "no body tracked" (e.g. only a hand in view) and the mouse.
@@ -127,8 +116,6 @@ function eraseAt(x, y, r = ERASER) {
 // ── mouse / trackpad: always "pen on"; ✨ button or Enter finishes ────────────
 let mouse = null;
 canvas.addEventListener('pointerdown', (e) => {
-  // button mode + a hand in view: pressing the trackpad = pen button
-  if (btn.mode === 'button' && sense.hands.length && !ui.erase) { buttonDown('mouse'); return; }
   mouse = { x: e.clientX, y: e.clientY, moved: 0 };
   if (ui.erase) eraseAt(e.clientX, e.clientY);
   else { const pen = penOf(0); pen.ci = 0; strokeStart(pen, 'mouse', e.clientX, e.clientY, 0); }
@@ -141,7 +128,6 @@ canvas.addEventListener('pointermove', (e) => {
   else strokeAdd(penOf(0), 'mouse', e.clientX, e.clientY, 0);
 });
 addEventListener('pointerup', (e) => {
-  buttonUp('mouse');
   if (!mouse) return;
   const pen = penOf(0);
   if (mouse.moved < 4 && !ui.erase) {
@@ -182,18 +168,10 @@ $('b-erase').onclick = toggleErase;
 $('b-finish').onclick = finishAll;
 $('b-undo').onclick = undo;
 $('b-clear').onclick = clear;
-// Presenter clickers pretend to be a keyboard and send one of these keys.
-const CLICKER = ['pagedown', 'pageup', 'arrowright', 'arrowleft', 'arrowdown', 'arrowup'];
-addEventListener('keyup', (e) => {
-  const k = e.key.toLowerCase();
-  if (k === ' ' || CLICKER.includes(k)) buttonUp(k);
-});
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
-  // Space (or a clicker): hold to draw. e.repeat = the key is just being held.
-  if (k === ' ' || CLICKER.includes(k)) { e.preventDefault(); if (!e.repeat) buttonDown(k); return; }
-  if (k === 'k') togglePause();
-  if (k === 'g') setMode(btn.mode === 'button' ? 'gesture' : 'button');
+  if (k === ' ') { e.preventDefault(); togglePause(); }
+  if (k === 'g') setMode(penMode === 'pinch' ? 'gesture' : 'pinch');
   if (k === 'enter') finishAll();
   if (k === 'v') toggleSight();
   if (k === 'p') togglePaper();
@@ -206,57 +184,17 @@ addEventListener('keydown', (e) => {
   if (k === 'h') document.body.classList.toggle('clean');
 });
 
-// ── AirPods as the pen button ────────────────────────────────────────────────
-// The browser can't see the AirPods themselves (not their position, not how
-// hard you squeeze). What it CAN hear is the "play/pause" message a stem press
-// sends to whatever app is playing sound. So we play a silent sound, which
-// makes this page the "now playing" app, and listen for those messages:
-//   press once → pen down (start a line) · press again → pen up
-//   double press ("next track") → bring the drawing to life now
-function silentAudio() {
-  // a 1-second WAV file full of zeros, built by hand (44-byte header + data)
-  const rate = 8000, n = rate, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
-  const str = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
-  str(0, 'RIFF'); v.setUint32(4, 36 + n, true); str(8, 'WAVEfmt ');
-  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true);
-  v.setUint16(34, 8, true); str(36, 'data'); v.setUint32(40, n, true);
-  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);        // 128 = silence
-  const a = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
-  a.loop = true;
-  return a;
-}
-let earbud = null;
-function startAirPods() {
-  if (!('mediaSession' in navigator) || earbud) return;
-  earbud = silentAudio();
-  earbud.play().catch(() => {});
-  navigator.mediaSession.metadata = new MediaMetadata({ title: 'thin air · pen', artist: 'press to draw' });
-  const press = () => {
-    btn.latched = !btn.latched;
-    earbud.play().catch(() => {});           // keep being the "now playing" app
-    navigator.mediaSession.playbackState = 'playing';
-  };
-  for (const a of ['play', 'pause', 'stop']) {
-    try { navigator.mediaSession.setActionHandler(a, press); } catch (e) {}
-  }
-  try { navigator.mediaSession.setActionHandler('nexttrack', () => { btn.latched = false; finishAll(); }); } catch (e) {}
-  navigator.mediaSession.playbackState = 'playing';
-}
-
 function setMode(m) {
-  btn.mode = m;
-  btn.held.clear(); btn.latched = false;
+  penMode = m;
   for (const pen of Object.values(pens)) pen.on = false;
   document.body.classList.toggle('gesture-mode', m === 'gesture');
-  showPill(m === 'button' ? 'Button pen · hold Space / trackpad to draw' : 'Gesture pen · ✊ on/off · ☝️ draw', 0);
+  showPill(m === 'pinch' ? '🤏  Pinch mode · pinch to draw' : '✊  Gesture mode · fist = pen on/off', 0);
 }
 
 // ── start ────────────────────────────────────────────────────────────────────
 $('go').onclick = async () => {
   const goBtn = $('go'), status = $('status');
   goBtn.disabled = true;
-  startAirPods();
   try {
     status.textContent = 'asking for the camera…';
     video.srcObject = await navigator.mediaDevices.getUserMedia({
@@ -310,7 +248,7 @@ function loop(now) {
   view.camY += (ty - view.camY) * Math.min(1, dt * 3);
 
   // 2. PEN
-  if (btn.mode === 'button') buttonPen(hands, now, dt);
+  if (penMode === 'pinch') pinchPen(hands, now);
   else gesturePen(hands, now);
   // a hand that left the picture ends its line
   for (const pen of Object.values(pens)) for (const k in pen.live) if (k !== 'mouse' && !hands.some((h) => String(h.id) === k)) strokeEnd(pen, k);
@@ -375,48 +313,40 @@ function loop(now) {
   updatePanel(now, { sense, lastGuess, show: ui.sight });
 }
 
-// ── button pen ───────────────────────────────────────────────────────────────
-// One hand draws: the one already drawing, else a pointing hand, else the
-// first hand in view. The camera gives the position; the button says when.
-function buttonPen(hands, now, dt) {
-  let h = hands.find((x) => x.id === btn.hand)
-       || hands.find((x) => x.shape === 'point') || hands[0];
-  for (const x of hands) {
-    x.pen = penOf(x.person);
-    x.pen.ci = slotOf(x.person);
-    x.pen.on = isDown() && x === h;
-    if (x !== h) strokeEnd(x.pen, x.id);
-    // ✌️ still erases (held a moment, so a passing shape doesn't rub things out)
-    if (x.shape === 'peace' && x.held > 0.2 && !(isDown() && x === h)) eraseAt(x.cursor.x, x.cursor.y);
-  }
+// ── pinch pen ────────────────────────────────────────────────────────────────
+// Every hand draws on its own, into its person's drawing, in their colour.
+function pinchPen(hands, now) {
   comeAlive(now);
-  if (!h) { btn.tip = null; return; }
-  const pen = h.pen;
+  for (const h of hands) {
+    const pen = (h.pen = penOf(h.person));
+    pen.ci = slotOf(h.person);
+    pen.on = h.pinch;
 
-  // "Lazy brush": the pen tip is pulled along by the fingertip on a short
-  // invisible string. Small trembles (shorter than the string) don't move it
-  // at all, so lines come out smooth, like a real pen.
-  const R = 7;
-  if (!btn.tip || btn.hand !== h.id) btn.tip = { x: h.cursor.x, y: h.cursor.y };
-  const dx = h.cursor.x - btn.tip.x, dy = h.cursor.y - btn.tip.y, d = Math.hypot(dx, dy);
-  if (d > R) { btn.tip.x += dx * (1 - R / d); btn.tip.y += dy * (1 - R / d); }
-  h.tip = btn.tip;
+    // "Lazy brush": the pen tip hangs on a short invisible string behind the
+    // pinch point. Trembles shorter than the string don't move it at all.
+    const R = 6, p = h.pinchPt;
+    let b = brush[h.id];
+    if (!b || !pen.live[h.id] && !h.pinch) b = brush[h.id] = { x: p.x, y: p.y };
+    const dx = p.x - b.x, dy = p.y - b.y, d = Math.hypot(dx, dy);
+    if (d > R) { b.x += dx * (1 - R / d); b.y += dy * (1 - R / d); }
+    h.tip = b;
 
-  if (isDown()) {
-    if (!pen.live[h.id]) {
-      strokeStart(pen, h.id, btn.tip.x, btn.tip.y, h.z);
-      ripples.push({ x: btn.tip.x, y: btn.tip.y, t: now, ci: pen.ci, on: true, big: false });
-    } else strokeAdd(pen, h.id, btn.tip.x, btn.tip.y, h.z);
-    btn.hand = h.id;
-  } else {
-    strokeEnd(pen, h.id);
-    btn.hand = null;
+    if (h.pinch) {
+      if (!pen.live[h.id]) {
+        strokeStart(pen, h.id, b.x, b.y, h.z);
+        ripples.push({ x: b.x, y: b.y, t: now, ci: pen.ci, on: true, big: false });
+      } else strokeAdd(pen, h.id, b.x, b.y, h.z);
+    } else {
+      strokeEnd(pen, h.id);
+      // ✌️ held a moment rubs out (not while pinching)
+      if (h.shape === 'peace' && h.held > 0.25) eraseAt(h.cursor.x, h.cursor.y);
+    }
   }
+  for (const id in brush) if (!hands.some((h) => String(h.id) === id)) delete brush[id];
 }
 
 // nothing drawn for a moment after letting go → it comes alive
 function comeAlive(now) {
-  if (isDown()) return;
   for (const p of Object.values(pens)) {
     // (pen.lastDraw = the last moment this person's pen moved on the paper)
     if (p.strokes.length && !Object.keys(p.live).length && (now - p.lastDraw) / 1000 > ALIVE_AFTER) {
@@ -470,20 +400,23 @@ function drawCursor(h) {
   const col = inkColour(h.pen.ci);
   g.strokeStyle = g.fillStyle = col;
   g.lineWidth = 1.5;
-  const { x, y } = h.tip || h.cursor;
-  if (btn.mode === 'button' && h.shape !== 'peace') {
-    // button pen: a small ring that becomes a solid dot while the button is down
-    if (!h.tip) { g.globalAlpha = 0.35; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.globalAlpha = 1; return; }
-    if (h.pen.on) {
+  let { x, y } = h.cursor;
+  if (penMode === 'pinch' && !(h.shape === 'peace' && !h.pinch)) {
+    // pinch pen: a ring between thumb and index that shrinks as they come
+    // together, and snaps into a solid dot when the pen goes down
+    ({ x, y } = h.tip || h.pinchPt);
+    if (h.pinch) {
       g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill();
       g.globalAlpha = 0.22; g.beginPath(); g.arc(x, y, 10, 0, 7); g.fill(); g.globalAlpha = 1;
     } else {
-      g.globalAlpha = 0.8; g.beginPath(); g.arc(x, y, 7, 0, 7); g.stroke(); g.globalAlpha = 1;
-      g.globalAlpha = 0.25; g.beginPath(); g.moveTo(h.cursor.x, h.cursor.y); g.lineTo(x, y); g.stroke(); g.globalAlpha = 1;
+      const r = 6 + Math.max(0, Math.min(1, (h.gap - 0.33) / 0.67)) * 16;
+      g.globalAlpha = 0.75; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke();
+      g.globalAlpha = 0.5; g.beginPath(); g.arc(x, y, 1.5, 0, 7); g.fill(); g.globalAlpha = 1;
     }
     return;
   }
   if (h.shape === 'peace') {
+    ({ x, y } = h.cursor);
     g.setLineDash([3, 4]); g.beginPath(); g.arc(x, y, ERASER, 0, 7); g.stroke(); g.setLineDash([]);
     drawTag('erasing', x, y + ERASER + 16, col);
     return;
@@ -533,4 +466,4 @@ function drawChips(now) {
 requestAnimationFrame(loop);
 
 // handy for experimenting in the browser console: window.thinAir
-window.thinAir = { sense, creatures, view, spawn, classify, pens, finishAll, btn, buttonDown, buttonUp, setMode };
+window.thinAir = { sense, creatures, view, spawn, classify, pens, finishAll, setMode };

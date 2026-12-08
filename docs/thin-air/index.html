@@ -19,12 +19,12 @@
 
     <div id="start" class="glass">
       <h1>thin air</h1>
-      <p>Draw in the air with your fingertip.<br />Let go, and your drawing comes to life.</p>
+      <p>Pinch the air like holding a pen, and draw.<br />Stop for a moment, and your drawing comes to life.<br />Everyone in view can draw at once.</p>
       <ul class="gestures">
-        <li><span>␣</span>hold Space to draw</li>
-        <li><span>▭</span>or hold the trackpad</li>
-        <li><span>🎧</span>or press an AirPod</li>
-        <li><span>✌️</span>erase</li>
+        <li><span>🤏</span>pinch = draw</li>
+        <li><span>🖐</span>open = lift the pen</li>
+        <li><span>✌️</span>two fingers = erase</li>
+        <li><span>✨</span>stop 2 s → comes alive</li>
       </ul>
       <button id="go">Start camera</button>
       <small id="status">Everything runs on this computer. Nothing is uploaded.</small>
@@ -35,9 +35,8 @@
 
     <!-- gesture legend, bottom left -->
     <ul id="legend" class="glass gestures">
-      <li class="b"><span>␣</span>hold Space / trackpad to draw</li>
-      <li class="b"><span>🎧</span>AirPod press: start / stop line</li>
-      <li class="b"><span>✨</span>let go 2 s → comes alive</li>
+      <li class="b"><span>🤏</span>pinch = draw · open = lift</li>
+      <li class="b"><span>✨</span>stop 2 s → comes alive</li>
       <li class="gm"><span>✊</span>pen on / off → comes alive</li>
       <li class="gm"><span>☝️</span>draw</li>
       <li><span>✌️</span>erase</li>
@@ -67,7 +66,7 @@
         <span>Paper</span>
       </button>
       <i class="sep"></i>
-      <button id="b-play" title="Pause (K)">
+      <button id="b-play" title="Pause (Space)">
         <svg viewBox="0 0 24 24" class="i-pause"><path d="M9 6v12M15 6v12"/></svg>
         <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5.5v13l10.5-6.5Z"/></svg>
       </button>

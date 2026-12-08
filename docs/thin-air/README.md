@@ -14,21 +14,19 @@ python3 -m http.server 5201
 Open <http://localhost:5201> in Chrome, click **Start camera**, allow the camera.
 Live version (once merged): <https://madebyrayz.github.io/s61/thin-air/>
 
-**Drawing (button pen, the default).** The camera tracks your index fingertip; a *button* decides when the pen touches the paper. That is much steadier than reading it from the shape of your hand.
+**Drawing: pinch, like holding an invisible pen.** Touching thumb and index finger is the hand signal the camera reads most reliably (much steadier than telling a fist from a pointing finger).
 
-| Pen button | What happens |
+| Hand | What happens |
 |---|---|
-| Hold **Space** | the fingertip draws while you hold it |
-| Hold the **trackpad** (other hand) | same |
-| Hold a **presenter clicker** button | same (clickers act like arrow / page keys) |
-| Press an **AirPods stem** | press = start a line, press again = stop. Double press = bring it to life now. Wear the AirPods and press the stem; the page plays a silent sound so the press comes to the browser. If another app (Music, Spotify) is playing, the press goes there instead |
-| Let go for ~2 s | the drawing is named and comes alive |
-| ✌️ Two fingers | eraser |
+| 🤏 Pinch (thumb touches index) | pen down: the point between your fingertips draws. A ring around your fingertips shrinks as they come together and snaps into a dot when the pen is down |
+| 🖐 Open the fingers | pen up. Move, pinch again for the next line |
+| Stop drawing for ~2 s | the drawing is named and comes alive |
+| ✌️ Two fingers (held a moment) | eraser |
 | Sweep a hand fast past a drawing | it gets startled and then calms down. Your hand never pushes it |
 
-The pen tip hangs on a short invisible string behind your fingertip ("lazy brush"), so small trembles don't wobble the line.
+How the pinch stays steady: it is measured in real 3D and divided by the size of your hand (so it works near or far, at any angle); it has two thresholds (closer than 0.33 hand-sizes = down, wider than 0.48 = up), so it can't flicker; and the pen tip hangs on a short invisible string behind your fingers ("lazy brush"), so trembles don't wobble the line.
 
-**Gesture pen (G key).** The older hands-only way: ✊ fist toggles the pen (pen off = comes alive), ☝️ point draws, ✌️ erases.
+**Gesture pen (G key).** The older way: ✊ fist toggles the pen (pen off = comes alive), ☝️ point draws, ✌️ erases.
 
 Several people can draw at once: each person is tracked and gets their own ink colour, pen and drawing.
 
@@ -36,8 +34,8 @@ Several people can draw at once: each person is tracked and gets their own ink c
 |---|---|
 | **Enter** / ✨ | finish (for mouse drawing) |
 | **E** / eraser button | mouse eraser |
-| **K** / ❙❙ | pause / play all animation |
-| **G** | switch between button pen and gesture pen |
+| **Space** / ❙❙ | pause / play all animation |
+| **G** | switch between pinch pen and gesture pen |
 | **V** / Sight | what the AI sees: hand skeletons + gesture, body points, landing spots, each drawing's name, confidence and intention, the recognizer's 28×28 input and top guesses |
 | **P** / Paper | dark ink on a faded camera (Runway-style look) |
 | **D** | depth parallax (drawings shift as you move your head), off by default |

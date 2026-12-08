@@ -10,7 +10,8 @@
 //   sense.people → every person in view, with "anchors" (top of head, eyes,
 //                  shoulders…) and a stable id, so each person gets a colour
 //   sense.hands  → every hand: which person it belongs to, its GESTURE
-//                  (fist, point, thumbs up, two fingers, open) and its fingertip
+//                  (fist, point, thumbs up, two fingers, open), its fingertip,
+//                  and whether it is PINCHING (thumb touching index = pen down)
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { FilesetResolver, HandLandmarker, PoseLandmarker } from '../lib/vision_bundle.mjs';
@@ -199,7 +200,8 @@ export function updateVision(now) {
   for (const [det, t] of match(handTracks, found, (d) => d.pts[0], W * 0.18)) {
     let track = t;
     if (!track) {
-      track = { id: nextHandId++, fx: new OneEuro(), fy: new OneEuro(), raw: 'open', rawN: 0, shape: 'open', held: 0, depth: 0, palmRef: 0 };
+      track = { id: nextHandId++, fx: new OneEuro(), fy: new OneEuro(), px: new OneEuro(0.8, 0.02), py: new OneEuro(0.8, 0.02),
+                raw: 'open', rawN: 0, shape: 'open', held: 0, depth: 0, palmRef: 0, pinch: false, pinchN: 0 };
       handTracks.push(track);
     }
     track.missing = 0; track.seen = frame;
@@ -232,9 +234,25 @@ function readHand(t, { pts, world }, dt) {
   const zTarget = Math.max(-160, Math.min(160, (palm / t.palmRef - 1) * 500));
   t.depth += (zTarget - t.depth) * 0.1;
 
+  // ── PINCH: thumb tip touching index tip = pen down ──
+  // Measured in real 3D (world landmarks), divided by the size of the hand,
+  // so it works near or far from the camera and at any hand angle.
+  //   gap < 0.33 → pinched · gap > 0.48 → open · in between → keep as it was
+  // (two thresholds = "hysteresis": a gap hovering near one line can't make
+  // the pen flicker on and off). It must also hold for a couple of frames.
+  const gap = world ? d3(world[4], world[8]) / (d3(world[0], world[9]) || 1) : 1;
+  const want = t.pinch ? gap < 0.48 : gap < 0.33;
+  if (want !== t.pinch) { if (++t.pinchN >= (want ? 2 : 3)) { t.pinch = want; t.pinchN = 0; } }
+  else t.pinchN = 0;
+  // the pen tip while pinching: the point between thumb and index tips,
+  // like the tip of a pen you are holding
+  const mid = { x: (pts[4].x + pts[8].x) / 2, y: (pts[4].y + pts[8].y) / 2 };
+  const pinchPt = { x: t.px.filter(mid.x, dt), y: t.py.filter(mid.y, dt) };
+
   return {
     id: t.id, person: ownerOf(pts[0]), pts, palm, cursor, z: t.depth,
     shape: t.shape, raw, held: t.held, centre: pts[9],
+    pinch: t.pinch, gap, pinchPt,
   };
 }
 
