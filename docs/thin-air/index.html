@@ -19,12 +19,12 @@
 
     <div id="start" class="glass">
       <h1>thin air</h1>
-      <p>Draw in the air with your fingers.<br />Turn the pen off and your drawing comes to life.</p>
+      <p>Draw in the air with your fingertip.<br />Let go, and your drawing comes to life.</p>
       <ul class="gestures">
-        <li><span>✊</span>pen on</li>
-        <li><span>☝️</span>draw</li>
+        <li><span>␣</span>hold Space to draw</li>
+        <li><span>▭</span>or hold the trackpad</li>
+        <li><span>🎧</span>or press an AirPod</li>
         <li><span>✌️</span>erase</li>
-        <li><span>✊</span>pen off → comes alive</li>
       </ul>
       <button id="go">Start camera</button>
       <small id="status">Everything runs on this computer. Nothing is uploaded.</small>
@@ -35,10 +35,12 @@
 
     <!-- gesture legend, bottom left -->
     <ul id="legend" class="glass gestures">
-      <li><span>✊</span>pen on</li>
-      <li><span>☝️</span>draw</li>
+      <li class="b"><span>␣</span>hold Space / trackpad to draw</li>
+      <li class="b"><span>🎧</span>AirPod press: start / stop line</li>
+      <li class="b"><span>✨</span>let go 2 s → comes alive</li>
+      <li class="gm"><span>✊</span>pen on / off → comes alive</li>
+      <li class="gm"><span>☝️</span>draw</li>
       <li><span>✌️</span>erase</li>
-      <li><span>✊</span>pen off → comes alive</li>
     </ul>
 
     <!-- "what the AI sees" card, top right (only with Sight on) -->
@@ -52,7 +54,7 @@
         </div>
       </div>
       <small>Top guesses</small>
-      <ol id="sp-guesses"><li class="empty">Draw, then ✊ pen off</li></ol>
+      <ol id="sp-guesses"><li class="empty">Draw, then let go</li></ol>
     </aside>
 
     <div id="dock" class="glass">
@@ -65,7 +67,7 @@
         <span>Paper</span>
       </button>
       <i class="sep"></i>
-      <button id="b-play" title="Pause (Space)">
+      <button id="b-play" title="Pause (K)">
         <svg viewBox="0 0 24 24" class="i-pause"><path d="M9 6v12M15 6v12"/></svg>
         <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5.5v13l10.5-6.5Z"/></svg>
       </button>

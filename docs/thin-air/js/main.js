@@ -2,10 +2,13 @@
 // main.js — the conductor. Starts the camera, then runs one loop, ~60× a second:
 //
 //   1. SEE      ask vision.js for hands (with gestures) and people
-//   2. PEN      turn gestures into pen actions, per person:
-//                 ✊ fist        pen on / pen off (pen off = bring it to life)
-//                 ☝️ point       draw from the index fingertip (while pen is on)
-//                 ✌️ two fingers erase
+//   2. PEN      turn a BUTTON (or gestures) into pen actions.
+//               Button mode (default, the accurate one):
+//                 hold Space, hold the trackpad, hold a presenter clicker,
+//                 or press an AirPods stem  → the fingertip draws
+//                 let go and wait ~2 s       → the drawing comes alive
+//               Gesture mode (G key, hands only):
+//                 ✊ fist pen on/off · ☝️ point draws · ✌️ two fingers erase
 //   3. LIVE     let every creature think and move (creatures.js + effects.js)
 //   4. PAINT    clear the canvas and draw ink, creatures and the overlay
 // ─────────────────────────────────────────────────────────────────────────────
@@ -37,6 +40,27 @@ let lastGuess = null;    // newest top-5 guesses (for the overlay)
 let selected = null;     // drawing picked with the mouse (Delete removes it)
 const chips = [];        // name labels that fade in after a drawing comes alive
 const ERASER = 30;       // eraser radius in px
+
+// ── the PEN BUTTON ───────────────────────────────────────────────────────────
+// Reading "is the pen touching the paper?" from the shape of a hand is the
+// shakiest part of hand tracking. A real button is 100% reliable, so by
+// default the camera only tells us WHERE the fingertip is, and a button tells
+// us WHEN to draw. Any of these is the button:
+//   • hold the Space bar            • hold the trackpad / mouse button
+//   • hold a presenter clicker key  • press an AirPods stem (press = start a
+//                                     line, press again = stop; double press
+//                                     = bring it to life now)
+const btn = {
+  mode: 'button',   // 'button' or 'gesture' (G switches)
+  held: new Set(),  // which sources are holding the button right now
+  latched: false,   // the AirPods press works like a switch, not a hold
+  hand: null,       // id of the hand that is drawing
+  tip: null,        // the smoothed pen tip (see "lazy brush" in the loop)
+};
+const ALIVE_AFTER = 2.2;   // seconds after the last line before it comes alive
+const isDown = () => btn.held.size > 0 || btn.latched;
+function buttonDown(src) { btn.held.add(src); }
+function buttonUp(src) { btn.held.delete(src); }
 
 // Each PERSON has their own pen and their own unfinished drawing.
 // Person 0 = "no body tracked" (e.g. only a hand in view) and the mouse.
@@ -103,6 +127,8 @@ function eraseAt(x, y, r = ERASER) {
 // ── mouse / trackpad: always "pen on"; ✨ button or Enter finishes ────────────
 let mouse = null;
 canvas.addEventListener('pointerdown', (e) => {
+  // button mode + a hand in view: pressing the trackpad = pen button
+  if (btn.mode === 'button' && sense.hands.length && !ui.erase) { buttonDown('mouse'); return; }
   mouse = { x: e.clientX, y: e.clientY, moved: 0 };
   if (ui.erase) eraseAt(e.clientX, e.clientY);
   else { const pen = penOf(0); pen.ci = 0; strokeStart(pen, 'mouse', e.clientX, e.clientY, 0); }
@@ -115,6 +141,7 @@ canvas.addEventListener('pointermove', (e) => {
   else strokeAdd(penOf(0), 'mouse', e.clientX, e.clientY, 0);
 });
 addEventListener('pointerup', (e) => {
+  buttonUp('mouse');
   if (!mouse) return;
   const pen = penOf(0);
   if (mouse.moved < 4 && !ui.erase) {
@@ -155,9 +182,18 @@ $('b-erase').onclick = toggleErase;
 $('b-finish').onclick = finishAll;
 $('b-undo').onclick = undo;
 $('b-clear').onclick = clear;
+// Presenter clickers pretend to be a keyboard and send one of these keys.
+const CLICKER = ['pagedown', 'pageup', 'arrowright', 'arrowleft', 'arrowdown', 'arrowup'];
+addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  if (k === ' ' || CLICKER.includes(k)) buttonUp(k);
+});
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
-  if (k === ' ') { e.preventDefault(); togglePause(); }
+  // Space (or a clicker): hold to draw. e.repeat = the key is just being held.
+  if (k === ' ' || CLICKER.includes(k)) { e.preventDefault(); if (!e.repeat) buttonDown(k); return; }
+  if (k === 'k') togglePause();
+  if (k === 'g') setMode(btn.mode === 'button' ? 'gesture' : 'button');
   if (k === 'enter') finishAll();
   if (k === 'v') toggleSight();
   if (k === 'p') togglePaper();
@@ -170,10 +206,57 @@ addEventListener('keydown', (e) => {
   if (k === 'h') document.body.classList.toggle('clean');
 });
 
+// ── AirPods as the pen button ────────────────────────────────────────────────
+// The browser can't see the AirPods themselves (not their position, not how
+// hard you squeeze). What it CAN hear is the "play/pause" message a stem press
+// sends to whatever app is playing sound. So we play a silent sound, which
+// makes this page the "now playing" app, and listen for those messages:
+//   press once → pen down (start a line) · press again → pen up
+//   double press ("next track") → bring the drawing to life now
+function silentAudio() {
+  // a 1-second WAV file full of zeros, built by hand (44-byte header + data)
+  const rate = 8000, n = rate, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+  const str = (o, t) => [...t].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + n, true); str(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true); str(36, 'data'); v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);        // 128 = silence
+  const a = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+  a.loop = true;
+  return a;
+}
+let earbud = null;
+function startAirPods() {
+  if (!('mediaSession' in navigator) || earbud) return;
+  earbud = silentAudio();
+  earbud.play().catch(() => {});
+  navigator.mediaSession.metadata = new MediaMetadata({ title: 'thin air · pen', artist: 'press to draw' });
+  const press = () => {
+    btn.latched = !btn.latched;
+    earbud.play().catch(() => {});           // keep being the "now playing" app
+    navigator.mediaSession.playbackState = 'playing';
+  };
+  for (const a of ['play', 'pause', 'stop']) {
+    try { navigator.mediaSession.setActionHandler(a, press); } catch (e) {}
+  }
+  try { navigator.mediaSession.setActionHandler('nexttrack', () => { btn.latched = false; finishAll(); }); } catch (e) {}
+  navigator.mediaSession.playbackState = 'playing';
+}
+
+function setMode(m) {
+  btn.mode = m;
+  btn.held.clear(); btn.latched = false;
+  for (const pen of Object.values(pens)) pen.on = false;
+  document.body.classList.toggle('gesture-mode', m === 'gesture');
+  showPill(m === 'button' ? 'Button pen · hold Space / trackpad to draw' : 'Gesture pen · ✊ on/off · ☝️ draw', 0);
+}
+
 // ── start ────────────────────────────────────────────────────────────────────
 $('go').onclick = async () => {
-  const btn = $('go'), status = $('status');
-  btn.disabled = true;
+  const goBtn = $('go'), status = $('status');
+  goBtn.disabled = true;
+  startAirPods();
   try {
     status.textContent = 'asking for the camera…';
     video.srcObject = await navigator.mediaDevices.getUserMedia({
@@ -226,36 +309,9 @@ function loop(now) {
   view.camX += (tx - view.camX) * Math.min(1, dt * 3);
   view.camY += (ty - view.camY) * Math.min(1, dt * 3);
 
-  // 2. PEN — gestures → actions, for each hand
-  for (const h of hands) {
-    const pen = penOf(h.person);
-    pen.ci = slotOf(h.person);
-    const st = (handState[h.id] ??= { shape: null, fired: false });
-    if (st.shape !== h.shape) { st.shape = h.shape; st.fired = false; }
-
-    // ✊ held a moment: pen on — or pen off, which brings the drawing to life
-    if (h.shape === 'fist' && !st.fired && h.held > 0.3) {
-      st.fired = true;
-      strokeEnd(pen, h.id);
-      pen.on = !pen.on;
-      let text = '✎  Pen on · point ☝️ to draw';
-      if (!pen.on) {
-        const had = pen.strokes.length > 0;
-        finish(pen);
-        text = had ? '✨  Pen off · bringing it to life' : 'Pen off';
-      }
-      ripples.push({ x: h.centre.x, y: h.centre.y, t: now, ci: pen.ci, on: pen.on, big: !pen.on });
-      showPill(text, pen.ci);
-    }
-    // ☝️ with the pen on: draw. Any other shape lifts the pen.
-    if (h.shape === 'point' && pen.on) {
-      if (!pen.live[h.id]) strokeStart(pen, h.id, h.cursor.x, h.cursor.y, h.z);
-      else strokeAdd(pen, h.id, h.cursor.x, h.cursor.y, h.z);
-    } else strokeEnd(pen, h.id);
-    // ✌️ erase
-    if (h.shape === 'peace') eraseAt(h.cursor.x, h.cursor.y);
-    h.pen = pen;
-  }
+  // 2. PEN
+  if (btn.mode === 'button') buttonPen(hands, now, dt);
+  else gesturePen(hands, now);
   // a hand that left the picture ends its line
   for (const pen of Object.values(pens)) for (const k in pen.live) if (k !== 'mouse' && !hands.some((h) => String(h.id) === k)) strokeEnd(pen, k);
 
@@ -319,13 +375,114 @@ function loop(now) {
   updatePanel(now, { sense, lastGuess, show: ui.sight });
 }
 
+// ── button pen ───────────────────────────────────────────────────────────────
+// One hand draws: the one already drawing, else a pointing hand, else the
+// first hand in view. The camera gives the position; the button says when.
+function buttonPen(hands, now, dt) {
+  let h = hands.find((x) => x.id === btn.hand)
+       || hands.find((x) => x.shape === 'point') || hands[0];
+  for (const x of hands) {
+    x.pen = penOf(x.person);
+    x.pen.ci = slotOf(x.person);
+    x.pen.on = isDown() && x === h;
+    if (x !== h) strokeEnd(x.pen, x.id);
+    // ✌️ still erases (held a moment, so a passing shape doesn't rub things out)
+    if (x.shape === 'peace' && x.held > 0.2 && !(isDown() && x === h)) eraseAt(x.cursor.x, x.cursor.y);
+  }
+  comeAlive(now);
+  if (!h) { btn.tip = null; return; }
+  const pen = h.pen;
+
+  // "Lazy brush": the pen tip is pulled along by the fingertip on a short
+  // invisible string. Small trembles (shorter than the string) don't move it
+  // at all, so lines come out smooth, like a real pen.
+  const R = 7;
+  if (!btn.tip || btn.hand !== h.id) btn.tip = { x: h.cursor.x, y: h.cursor.y };
+  const dx = h.cursor.x - btn.tip.x, dy = h.cursor.y - btn.tip.y, d = Math.hypot(dx, dy);
+  if (d > R) { btn.tip.x += dx * (1 - R / d); btn.tip.y += dy * (1 - R / d); }
+  h.tip = btn.tip;
+
+  if (isDown()) {
+    if (!pen.live[h.id]) {
+      strokeStart(pen, h.id, btn.tip.x, btn.tip.y, h.z);
+      ripples.push({ x: btn.tip.x, y: btn.tip.y, t: now, ci: pen.ci, on: true, big: false });
+    } else strokeAdd(pen, h.id, btn.tip.x, btn.tip.y, h.z);
+    btn.hand = h.id;
+  } else {
+    strokeEnd(pen, h.id);
+    btn.hand = null;
+  }
+}
+
+// nothing drawn for a moment after letting go → it comes alive
+function comeAlive(now) {
+  if (isDown()) return;
+  for (const p of Object.values(pens)) {
+    // (pen.lastDraw = the last moment this person's pen moved on the paper)
+    if (p.strokes.length && !Object.keys(p.live).length && (now - p.lastDraw) / 1000 > ALIVE_AFTER) {
+      const pc = p.strokes.flat().map(project);
+      finish(p);
+      if (pc.length) {
+        const cx = pc.reduce((a, q) => a + q.x, 0) / pc.length, cy = pc.reduce((a, q) => a + q.y, 0) / pc.length;
+        ripples.push({ x: cx, y: cy, t: now, ci: p.ci, on: false, big: true });
+      }
+      showPill('✨  bringing it to life', p.ci);
+    }
+  }
+}
+
+// ── gesture pen (G) — the older, hands-only way ──────────────────────────────
+function gesturePen(hands, now) {
+  for (const h of hands) {
+    const pen = penOf(h.person);
+    pen.ci = slotOf(h.person);
+    const st = (handState[h.id] ??= { shape: null, fired: false });
+    if (st.shape !== h.shape) { st.shape = h.shape; st.fired = false; }
+
+    // ✊ held a moment: pen on — or pen off, which brings the drawing to life
+    if (h.shape === 'fist' && !st.fired && h.held > 0.3) {
+      st.fired = true;
+      strokeEnd(pen, h.id);
+      pen.on = !pen.on;
+      let text = '✎  Pen on · point ☝️ to draw';
+      if (!pen.on) {
+        const had = pen.strokes.length > 0;
+        finish(pen);
+        text = had ? '✨  Pen off · bringing it to life' : 'Pen off';
+      }
+      ripples.push({ x: h.centre.x, y: h.centre.y, t: now, ci: pen.ci, on: pen.on, big: !pen.on });
+      showPill(text, pen.ci);
+    }
+    // ☝️ with the pen on: draw. Any other shape lifts the pen.
+    if (h.shape === 'point' && pen.on) {
+      if (!pen.live[h.id]) strokeStart(pen, h.id, h.cursor.x, h.cursor.y, h.z);
+      else strokeAdd(pen, h.id, h.cursor.x, h.cursor.y, h.z);
+    } else strokeEnd(pen, h.id);
+    // ✌️ erase
+    if (h.shape === 'peace') eraseAt(h.cursor.x, h.cursor.y);
+    h.pen = pen;
+  }
+}
+
 // Cursor: hollow ring = pen off · dot = pen on · dashed circle = eraser ·
 // a ring filling up = a fist being held
 function drawCursor(h) {
   const col = inkColour(h.pen.ci);
   g.strokeStyle = g.fillStyle = col;
   g.lineWidth = 1.5;
-  const { x, y } = h.cursor;
+  const { x, y } = h.tip || h.cursor;
+  if (btn.mode === 'button' && h.shape !== 'peace') {
+    // button pen: a small ring that becomes a solid dot while the button is down
+    if (!h.tip) { g.globalAlpha = 0.35; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke(); g.globalAlpha = 1; return; }
+    if (h.pen.on) {
+      g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill();
+      g.globalAlpha = 0.22; g.beginPath(); g.arc(x, y, 10, 0, 7); g.fill(); g.globalAlpha = 1;
+    } else {
+      g.globalAlpha = 0.8; g.beginPath(); g.arc(x, y, 7, 0, 7); g.stroke(); g.globalAlpha = 1;
+      g.globalAlpha = 0.25; g.beginPath(); g.moveTo(h.cursor.x, h.cursor.y); g.lineTo(x, y); g.stroke(); g.globalAlpha = 1;
+    }
+    return;
+  }
   if (h.shape === 'peace') {
     g.setLineDash([3, 4]); g.beginPath(); g.arc(x, y, ERASER, 0, 7); g.stroke(); g.setLineDash([]);
     drawTag('erasing', x, y + ERASER + 16, col);
@@ -376,4 +533,4 @@ function drawChips(now) {
 requestAnimationFrame(loop);
 
 // handy for experimenting in the browser console: window.thinAir
-window.thinAir = { sense, creatures, view, spawn, classify, pens, finishAll };
+window.thinAir = { sense, creatures, view, spawn, classify, pens, finishAll, btn, buttonDown, buttonUp, setMode };

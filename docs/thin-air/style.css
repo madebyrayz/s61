@@ -144,3 +144,8 @@ body.erasing #ink { cursor: cell; }
 #pill.on { opacity: 1; transform: translate(-50%, 0); }
 body.paper #pill { background: rgba(255, 255, 255, 0.75); color: #111; }
 body.is-paused #pill.on ~ #paused, body.is-paused #paused { top: 56px; }
+
+/* legend: show the lines for the current pen mode */
+#legend li.gm { display: none; }
+body.gesture-mode #legend li.gm { display: flex; }
+body.gesture-mode #legend li.b { display: none; }
