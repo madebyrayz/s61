@@ -11,6 +11,8 @@
     <video id="cam" playsinline muted></video>
     <!-- a soft white wash, only visible in "paper" mode -->
     <div id="wash"></div>
+    <!-- the 3D crayon world (three.js) -->
+    <canvas id="world"></canvas>
     <!-- 2. one transparent canvas on top: your ink, the creatures, the AI overlay -->
     <canvas id="ink"></canvas>
 
@@ -37,6 +39,9 @@
     <ul id="legend" class="glass gestures">
       <li class="b"><span>🤏</span>pinch = draw · open = lift</li>
       <li class="b"><span>✨</span>stop 2 s → comes alive</li>
+      <li class="b c3"><span>🤲</span>pinch both hands = ribbon</li>
+      <li class="b c3"><span>🖐</span>open hand = colour palette</li>
+      <li class="b c3"><span>✊</span>pinch a drawing = grab it</li>
       <li class="gm"><span>✊</span>pen on / off → comes alive</li>
       <li class="gm"><span>☝️</span>draw</li>
       <li><span>✌️</span>erase</li>

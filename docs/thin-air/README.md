@@ -26,6 +26,19 @@ Live version (once merged): <https://madebyrayz.github.io/s61/thin-air/>
 
 How the pinch stays steady: it is measured in real 3D and divided by the size of your hand (so it works near or far, at any angle); it has two thresholds (closer than 0.33 hand-sizes = down, wider than 0.48 = up), so it can't flicker; and the pen tip hangs on a short invisible string behind your fingers ("lazy brush"), so trembles don't wobble the line.
 
+**3D crayon mode (the default; key 3 switches to the flat 2D mode).** Inspired by the Vision Pro app Crayon3D and *Harold and the Purple Crayon*, but with only a webcam:
+
+| Hand | What happens |
+|---|---|
+| 🤏 Pinch and move | a thick 3D crayon tube. Hand nearer the camera = the line comes towards you |
+| 🤲 Pinch with **both** hands and pull | a ribbon of rods from hand to hand (two-handed drawing) |
+| 🖐 Hold one hand open (with another hand in view) | a colour dot appears on each fingertip; touch one with your other index fingertip to pick that crayon |
+| 🤏 Pinch **on** a finished drawing | grab it and move it (the mouse can drag it too) |
+| Stop for ~2 s | the AI names the drawing and it comes alive in 3D: birds fly in figure-eights, fish swim, cars drive across, stars spin, trees sway, animals trot, balls bounce, anything else floats and turns so you can see its depth |
+| Sweep a hand fast past a drawing | it jumps, startled |
+
+Built with three.js (in `lib/`, MIT licence); see `js/world3d.js`.
+
 **Gesture pen (G key).** The older way: ✊ fist toggles the pen (pen off = comes alive), ☝️ point draws, ✌️ erases.
 
 Several people can draw at once: each person is tracked and gets their own ink colour, pen and drawing.
@@ -59,3 +72,4 @@ Everything is stored in this folder (`lib/`, `models/`) so it runs offline. No b
 - MediaPipe Tasks Vision 0.10.35 (hand + pose landmarkers), Google, Apache 2.0
 - DoodleNet (Yining Shi, ml5.js), trained on Google's Quick, Draw! dataset (CC BY 4.0)
 - TensorFlow.js 4.22, Apache 2.0
+- three.js r170, MIT

@@ -22,6 +22,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0e10; col
 body.paper #cam { filter: grayscale(1) contrast(0.75) brightness(1.25); }
 body.paper #wash { opacity: 0.55; }
 
+#world { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #ink { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 
 /* liquid glass */
@@ -154,3 +155,4 @@ body.gesture-mode #legend li.b { display: none; }
 #legend li.gm { display: none; }
 body.gesture-mode #legend li.gm { display: flex; }
 body.gesture-mode #legend li.b { display: none; }
+body:not(.crayon) #legend li.c3 { display: none; }
