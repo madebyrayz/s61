@@ -59,9 +59,9 @@ export async function loadVision(videoEl, onStep = () => {}) {
   onStep('loading body model');
   poseNet = await make(PoseLandmarker, 'models/pose_landmarker_lite.task', {
     numPoses: MAX_PEOPLE,
-    minPoseDetectionConfidence: 0.6,   // stricter = no "ghost" people
-    minPosePresenceConfidence: 0.6,
-    minTrackingConfidence: 0.6,
+    minPoseDetectionConfidence: 0.5,   // (ghosts are stopped later: a body needs 3 frames and a visible head + shoulders)
+    minPosePresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5,
   });
   sense.ready = true;
 }
@@ -146,20 +146,27 @@ let handTracks = [];      // [{ id, wrist, missing, … }]
 let personTracks = [];    // [{ seat, seenN, missing, smooth }]
 let nextHandId = 1;
 
+// All (detection, track) pairs are sorted by distance and the closest pairs
+// are joined first. (Going detection by detection, the first one could steal
+// the second one's track; this way two people crossing don't swap.)
 function match(tracks, items, posOf, maxDist) {
-  const used = new Set(), pairs = [];
-  for (const it of items) {
-    let best = null, bd = maxDist;
-    for (const t of tracks) {
-      if (used.has(t)) continue;
-      const d = Math.hypot(t.pos.x - posOf(it).x, t.pos.y - posOf(it).y);
-      if (d < bd) { bd = d; best = t; }
-    }
-    if (best) used.add(best);
-    pairs.push([it, best]);
-  }
-  return pairs;
+  const cand = [];
+  items.forEach((it, i) => tracks.forEach((t) => {
+    if (!t.pos) return;
+    const p = posOf(it), d = Math.hypot(t.pos.x - p.x, t.pos.y - p.y);
+    if (d < maxDist) cand.push([d, i, t]);
+  }));
+  cand.sort((a, b) => a[0] - b[0]);
+  const byItem = new Map(), usedT = new Set();
+  for (const [, i, t] of cand) if (!byItem.has(i) && !usedT.has(t)) { byItem.set(i, t); usedT.add(t); }
+  return items.map((it, i) => [it, byItem.get(i) || null]);
 }
+// where a body is: the middle of nose and shoulders (steadier than the nose alone)
+const bodyPos = (b) => {
+  const ok = [0, 11, 12].filter((i) => b[i].v > 0.4);
+  if (!ok.length) return b[0];
+  return { x: ok.reduce((s, i) => s + b[i].x, 0) / ok.length, y: ok.reduce((s, i) => s + b[i].y, 0) / ok.length };
+};
 
 // ── who is who: SEATS ────────────────────────────────────────────────────────
 // Each person sits in a numbered SEAT: 1, 2 or 3. Your number and your colour
@@ -172,6 +179,7 @@ function match(tracks, items, posOf, maxDist) {
 //     while #1 is still there, they get #2 back.
 const SEATS = 3;
 const seatLook = [];      // remembered look per seat
+const lostSeat = [];      // where and when each seat's person was last seen
 const lookCanvas = document.createElement('canvas');
 lookCanvas.width = 96; lookCanvas.height = 54;
 const lookCtx = lookCanvas.getContext('2d', { willReadFrequently: true });
@@ -217,12 +225,14 @@ export function updateVision(now) {
   const W = innerWidth;
 
   // BODIES: every second frame (they move slowly; this halves the cost)
-  if (frame % 2 === 0) {
+  // (with two or more people, every frame: crossings need it)
+  if (frame % 2 === 0 || personTracks.length > 1) {
     const p = poseNet.detectForVideo(video, now);
     const raw = p.landmarks || [];
-    const bodies = raw.map((lm) => lm.map(map));
-    bodies.forEach((b, i) => (b.raw = raw[i]));
-    for (const [pts, t] of match(personTracks, bodies, (b) => b[0], W * 0.25)) {
+    // a real person shows a head and at least one shoulder
+    const bodies = raw.map((lm) => { const b = lm.map(map); b.raw = lm; return b; })
+      .filter((b) => b[0].v > 0.5 && (b[11].v > 0.4 || b[12].v > 0.4));
+    for (const [pts, t] of match(personTracks, bodies, bodyPos, W * 0.22)) {
       let track = t;
       if (!track) {
         track = { seat: -1, seenN: 0, smooth: pts.map((q) => ({ ...q })) };
@@ -236,7 +246,11 @@ export function updateVision(now) {
         if (free.length) {
           const look = lookOf(pts.raw);
           let seat = free[0];
-          if (look && free.length > 1) {
+          // someone appearing where a person just vanished (< 3 s ago) is that person
+          const here = bodyPos(pts);
+          const back = free.filter((k) => lostSeat[k] && now - lostSeat[k].t < 3000 && Math.hypot(lostSeat[k].x - here.x, lostSeat[k].y - here.y) < W * 0.15);
+          if (back.length) seat = back[0];
+          else if (look && free.length > 1) {   // otherwise: the free seat whose look matches best
             let bd = 0.22;
             for (const k of free) if (seatLook[k]) { const d = lookDist(look, seatLook[k]); if (d < bd) { bd = d; seat = k; } }
           }
@@ -250,10 +264,14 @@ export function updateVision(now) {
         if (look) seatLook[track.seat] = old ? old.map((v, i) => v + (look[i] - v) * 0.2) : look;
       }
       pts.forEach((q, i) => { const s = track.smooth[i]; s.x += (q.x - s.x) * 0.5; s.y += (q.y - s.y) * 0.5; s.v = q.v; });
-      track.pos = track.smooth[0];
+      track.pos = bodyPos(track.smooth);
     }
-    // a person missing for ~0.8 s leaves their seat (it stays free for them)
-    personTracks = personTracks.filter((t) => t.seen === frame || ++t.missing < 12);
+    // a person missing for ~1.2 s leaves their seat (and can get it back, above)
+    personTracks = personTracks.filter((t) => {
+      if (t.seen === frame || ++t.missing < 18) return true;
+      if (t.seat >= 0) lostSeat[t.seat] = { t: now, x: t.pos.x, y: t.pos.y };
+      return false;
+    });
     // id = seat number (1, 2, 3): stable, and the same as the number shown
     sense.people = personTracks.filter((t) => t.seat >= 0)
       .map((t) => ({ id: t.seat + 1, slot: t.seat, num: t.seat + 1, pts: t.smooth, anchors: anchorsOf(t.smooth) }));
@@ -264,8 +282,8 @@ export function updateVision(now) {
   // only confident hands: a face or a sleeve can look a bit like a hand to
   // the detector, and those "phantom hands" must never draw
   const found = (h.landmarks || []).map((lm, i) => ({ pts: lm.map(map), world: h.worldLandmarks?.[i], score: h.handedness?.[i]?.[0]?.score ?? 1 }))
-    .filter((d) => d.score >= 0.8);
-  for (const [det, t] of match(handTracks, found, (d) => d.pts[0], W * 0.18)) {
+    .filter((d) => d.score >= 0.75);
+  for (const [det, t] of match(handTracks, found, (d) => d.pts[0], W * 0.15)) {
     let track = t;
     if (!track) {
       track = { id: nextHandId++, fx: new OneEuro(), fy: new OneEuro(), px: new OneEuro(0.8, 0.02), py: new OneEuro(0.8, 0.02),
@@ -277,6 +295,7 @@ export function updateVision(now) {
     track.last = readHand(track, det, dt);
   }
   handTracks = handTracks.filter((t) => t.seen === frame || ++t.missing < 5);
+  assignOwners(handTracks.filter((t) => t.last));
   sense.hands = handTracks.filter((t) => t.last).map((t) => t.last);
 }
 
@@ -318,38 +337,43 @@ function readHand(t, { pts, world }, dt) {
   const pinchPt = { x: t.px.filter(mid.x, dt), y: t.py.filter(mid.y, dt) };
 
   return {
-    id: t.id, person: stickyOwner(t, pts[0]), pts, palm, cursor, z: t.depth,
+    id: t.id, person: t.owner || 1, pts, palm, cursor, z: t.depth,
     shape: t.shape, raw, held: t.held, centre: pts[9],
     pinch: t.pinch, gap, pinchPt,
   };
 }
 
-// A hand keeps its owner. It only switches when another person's wrist has
-// been clearly closer for half a second, or its owner is gone. This stops one
-// person's drawing turning into several colours when the body tracker wobbles.
-function stickyOwner(t, wrist) {
-  const now = ownerOf(wrist);
-  const ownerHere = t.owner && sense.people.some((p) => p.id === t.owner);
-  if (!t.owner || (!ownerHere && now)) { t.owner = now || t.owner || 0; t.switchN = 0; return t.owner; }
-  if (now && now !== t.owner) { if (++t.switchN > 15) { t.owner = now; t.switchN = 0; } }
-  else t.switchN = 0;
-  return t.owner;
-}
-
-// Which person does this hand belong to? The one whose wrist (pose points 15,
-// 16) is closest; if no wrist is visible, the closest face. 0 = nobody tracked.
-function ownerOf(wrist) {
-  let best = null, bd = Infinity;
-  for (const p of sense.people) {
-    for (const i of [15, 16]) {
-      const q = p.pts[i];
-      if (q.v < 0.3) continue;
-      const d = dist(q, wrist);
-      if (d < bd) { bd = d; best = p; }
+// Which person does each hand belong to? Each person has two wrists (pose
+// points 15 and 16, and the elbows 13 and 14 show where an arm points). All
+// hand-to-wrist distances are sorted and joined closest first, so one person
+// can never "own" three hands and two people's hands don't swap. A hand keeps
+// its owner unless another person has clearly been the better match for half a
+// second. Alone (or if no body is found) everything belongs to seat 1.
+function assignOwners(tracks) {
+  const people = sense.people;
+  const cand = [];
+  for (const t of tracks) {
+    const wrist = t.last.pts[0];
+    for (const p of people) for (const [wi, ei] of [[15, 13], [16, 14]]) {
+      const w = p.pts[wi], e = p.pts[ei];
+      let d;
+      if (w.v > 0.3) d = dist(w, wrist);
+      else if (e.v > 0.3) d = dist(e, wrist) * 1.3;            // wrist hidden: the elbow is a fair guess
+      else d = dist(p.pts[0], wrist) * 1.8;                      // only the face: a weak guess
+      cand.push([d, t, p.id + ':' + wi, p.id]);
     }
   }
-  if (!best) for (const p of sense.people) { const d = dist(p.pts[0], wrist); if (d < bd) { bd = d; best = p; } }
-  return best ? best.id : 0;
+  cand.sort((a, b) => a[0] - b[0]);
+  const best = new Map(), usedWrist = new Set();
+  for (const [, t, wkey, pid] of cand) if (!best.has(t) && !usedWrist.has(wkey)) { best.set(t, pid); usedWrist.add(wkey); }
+  for (const t of tracks) {
+    const now = best.get(t) || (people.length ? people[0].id : 1);
+    const ownerHere = t.owner && people.some((p) => p.id === t.owner);
+    if (!t.owner || !ownerHere) { t.owner = now; t.switchN = 0; }
+    else if (now !== t.owner) { if (++t.switchN > 15) { t.owner = now; t.switchN = 0; } }
+    else t.switchN = 0;
+    t.last.person = t.owner;
+  }
 }
 
 // ── body anchors: the spots creatures can sit on ─────────────────────────────
