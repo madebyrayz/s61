@@ -207,3 +207,5 @@ body.paper #b-mode:not(.is3d) .m2, body.paper #b-mode.is3d .m3 { background: rgb
 /* each mode shows only the controls it uses; the 3D world sleeps in 2D */
 body:not(.crayon) #world { opacity: 0; }
 body.crayon #b-refine, body:not(.crayon) #b-move, body:not(.crayon) #b-claude, body:not(.crayon) #b-talk { display: none; }
+body.ai-always #b-claude .knob { background: #5fd17a; }
+body.ai-always #b-claude .knob::after { transform: translateX(9px); }

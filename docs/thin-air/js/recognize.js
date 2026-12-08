@@ -52,18 +52,47 @@ export const allLabels = () => labels;   // every name it knows (voice commands 
 let favourites = new Set();
 export function setFavourites(list) { favourites = new Set(list); }
 
+function prepare(strokes) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const st of strokes) for (const p of st) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  const k = 256 / Math.max(1, x1 - x0, y1 - y0);
+  const len = (st) => st.reduce((L, p, i) => L + (i ? Math.hypot(p.x - st[i - 1].x, p.y - st[i - 1].y) : 0), 0);
+  return strokes
+    .map((st) => st.map((p) => ({ x: (p.x - x0) * k, y: (p.y - y0) * k })))
+    .filter((st) => st.length > 1 && len(st) > 6)
+    .map((st) => {
+      // c. even spacing
+      const out = [st[0]];
+      let carry = 0;
+      for (let i = 1; i < st.length; i++) {
+        const a = st[i - 1], b = st[i], d = Math.hypot(b.x - a.x, b.y - a.y);
+        let t = 4 - carry;
+        while (t <= d) { out.push({ x: a.x + (b.x - a.x) * (t / d), y: a.y + (b.y - a.y) * (t / d) }); t += 4; }
+        carry = d - (t - 4);
+      }
+      out.push(st[st.length - 1]);
+      // d. smooth (the two ends stay where they are)
+      return out.map((p, i) => {
+        if (i === 0 || i === out.length - 1) return p;
+        let x = 0, y = 0, n = 0;
+        for (let j = Math.max(0, i - 2); j <= Math.min(out.length - 1, i + 2); j++) { x += out[j].x; y += out[j].y; n++; }
+        return { x: x / n, y: y / n };
+      });
+    });
+}
+
 // strokes: array of strokes; each stroke is an array of {x, y} screen points.
 // Returns the top guesses: [{ label, p }, …] sorted best first.
 export function classify(strokes) {
   if (!model) return [];
-  // Air-drawn lines wobble. Averaging each point with its neighbours removes
-  // the shake but keeps the shape (this measurably helps the network).
-  strokes = strokes.map((s) => s.map((p, i) => {
-    let x = 0, y = 0, n = 0;
-    for (let j = Math.max(0, i - 2); j <= Math.min(s.length - 1, i + 2); j++) { x += s[j].x; y += s[j].y; n++; }
-    return { x: x / n, y: y / n };
-  }));
-
+  // Clean the lines the way Quick, Draw! drawings were cleaned:
+  //   a. scale the drawing so its longest side is 256 units (any size works the same)
+  //   b. drop tiny specks (a pinch that flickered on and off for a moment)
+  //   c. re-space each stroke evenly: one point every 4 units. A fast mouse or a
+  //      lost hand frame leaves big gaps; slow drawing leaves piles of points.
+  //   d. smooth away hand tremble (average each point with its neighbours).
+  strokes = prepare(strokes);
+  if (!strokes.length) return [];
   // ── 1. find the bounding box of all the points ──
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const s of strokes) for (const p of s) {

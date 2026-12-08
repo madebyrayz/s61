@@ -184,11 +184,12 @@ for (const [k, list] of Object.entries(PLACE)) for (const l of list.split(' ')) 
 //   3. your doodle puffed up into a soft pebble (things we have no model for)
 const aiSpecs = {};               // label → spec JSON from Claude (also cached on disk by server.py)
 const aiPending = {};             // label → Promise
-export const ai = { ready: false, always: false, model: '', cached: new Set() };
+export const ai = { ready: false, always: false, model: '', cached: new Set(), story: '' };
 fetch('api/status').then((r) => (r.ok ? r.json() : null)).then((st) => {
   if (!st) return;
   ai.cached = new Set(st.cached || []);       // models Claude made earlier (work offline)
-  if (st.ai) { ai.ready = true; ai.model = st.model; document.body.classList.add('ai-ready'); }
+  // with Claude on, Claude builds every model fresh for its scene (recipes show first, then swap)
+  if (st.ai) { ai.ready = true; ai.always = true; ai.model = st.model; document.body.classList.add('ai-ready', 'ai-always'); }
 }).catch(() => {});
 
 function askClaude(label, image) {
@@ -200,6 +201,14 @@ function askClaude(label, image) {
     if (spec && spec.parts) aiSpecs[label] = spec;
     return aiSpecs[label] || null;
   }).catch(() => { delete aiPending[label]; return null; }));
+}
+// A fresh model just for this object, made for this scene and story
+function askClaudeFresh(o, image) {
+  const scene = objects.filter((q) => !q.added).map((q) => q.label);
+  return fetch('api/model', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label: o.label, image, fresh: true, scene, story: ai.story }),
+  }).then((r) => (r.ok ? r.json() : null)).then((spec) => (spec && spec.parts ? spec : null)).catch(() => null);
 }
 
 // Fit a unit model to a doodle of size dw × dh (px): same area on screen.
@@ -222,7 +231,8 @@ function fitModel(m, dw, dh) {
 function buildModel(o) {
   const label = o.label;
   let m = null, source = '';
-  if (aiSpecs[label] && (ai.always || !hasRecipe(label))) { m = buildSpec(aiSpecs[label], o.col); source = 'claude'; }
+  if (o.spec && o.spec.label === label) { m = buildSpec(o.spec, o.col); source = 'claude'; }
+  if (!m && aiSpecs[label] && !hasRecipe(label)) { m = buildSpec(aiSpecs[label], o.col); source = 'claude'; }
   if (!m) { m = solidModel(label, o.col); source = 'recipe'; }
   if (!m && o.strokes.length) {
     const pts = o.strokes.flat().map((p) => { const v = toV(p).sub(o.c); return { x: v.x, y: v.y }; });
@@ -311,17 +321,18 @@ export function setGuess(o, gi) {
   rebuild(o);
   o.morph = 0;                               // 0 → 1: doodle becomes the model
   o.doodle.visible = true; o.doodle.scale.setScalar(1);
-  // Claude makes a better one if we have no recipe (or "Claude 3D" is on)
-  const canAsk = ai.ready || ai.cached.has(o.label);
-  if (canAsk && (o.strokes.length || ai.always) && (ai.always || !hasRecipe(o.label)) && !aiSpecs[o.label]) {
-    const label = o.label;
-    o.thinking = true;
-    askClaude(label, doodlePNG(o.strokes)).then((spec) => {
-      o.thinking = false;
-      if (!spec || o.label !== label || !objects.includes(o)) return;
-      rebuild(o); o.morph = Math.max(o.morph, 0.1);   // swap in Claude's model, pieces pop in again
-    });
-  }
+  // Claude: with "Claude" on, every object gets its own fresh model made for
+  // this scene (the built-in one shows meanwhile). Off: Claude only fills in
+  // things we have no recipe for.
+  const label = o.label, done = (spec) => {
+    o.thinking = false;
+    if (!spec || o.label !== label || !objects.includes(o)) return;
+    o.spec = { ...spec, label };
+    rebuild(o); o.morph = Math.max(o.morph, 0.1);   // swap in Claude's model, pieces pop in again
+  };
+  if (o.spec && o.spec.label === label) return;
+  if (ai.ready && ai.always && !o.added) { o.thinking = true; askClaudeFresh(o, doodlePNG(o.strokes)).then(done); }
+  else if ((ai.ready || ai.cached.has(label)) && o.strokes.length && !hasRecipe(label) && !aiSpecs[label]) { o.thinking = true; askClaude(label, doodlePNG(o.strokes)).then(done); }
 }
 function rebuild(o) {
   if (o.model) { o.group.remove(o.model.group); dispose(o.model.group); }

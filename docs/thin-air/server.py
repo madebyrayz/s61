@@ -14,7 +14,8 @@ It does these jobs:
      (js/solids.js → buildSpec) turns that list into real three.js meshes.
      Every answer is saved in models/claude/<label>.json, so the next time
      (and with no internet) it is instant.
-  3. POST /api/story {labels}: Claude names the scene and writes one line.
+  3. POST /api/story {labels, previous, vocab}: Claude continues the scene's
+     story (title, one line, mood, and up to 3 props to add).
   4. POST /api/command {text, scene, vocab}: a spoken sentence ("make the cat
      bigger and add a moon") becomes a short list of scene edits.
 
@@ -22,8 +23,9 @@ Claude is optional. Without it, the page uses its own built-in models.
 To turn it on:
     pip install anthropic
     ant auth login          # or: export ANTHROPIC_API_KEY=...   (in your terminal)
-The key stays in your terminal. It is never written into this folder or sent
-to the browser.
+    # or put the key alone in a file named .anthropic-key next to this script
+    # (.gitignore keeps it out of git, and this server never serves hidden files)
+The key is never sent to the browser.
 """
 
 import json
@@ -39,10 +41,16 @@ MODEL = os.environ.get("THIN_AIR_MODEL", "claude-opus-5-5")
 
 # ── Claude (optional) ────────────────────────────────────────────────────────
 client = None
+KEY_FILE = os.path.join(HERE, ".anthropic-key")   # optional, ignored by git, never served
 try:
     import anthropic
 
-    client = anthropic.Anthropic()   # picks up `ant auth login` or ANTHROPIC_API_KEY
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key and os.path.exists(KEY_FILE):
+        with open(KEY_FILE) as f:
+            key = f.read().strip()
+    # picks up the key (environment or .anthropic-key), else `ant auth login`
+    client = anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
     client.models.retrieve(MODEL)    # a quick check that the sign-in works
 except Exception as e:  # not installed, no credentials, or offline
     client = None
@@ -112,7 +120,7 @@ def call_claude(system, content, schema, max_tokens=16000):
     return json.loads(text)
 
 
-def ask_claude(label, image_b64=None):
+def ask_claude(label, image_b64=None, scene=None, story=""):
     name = label.replace("_", " ")
     content = []
     if image_b64:
@@ -120,6 +128,12 @@ def ask_claude(label, image_b64=None):
         content.append({"type": "text", "text": f"Someone drew this doodle; a recogniser says it is a \"{name}\". Build a clean low-poly 3D model of a {name} (you may follow the pose of the doodle)."})
     else:
         content.append({"type": "text", "text": f"Build a clean low-poly 3D model of a {name}."})
+    if scene:
+        others = ", ".join(l.replace("_", " ") for l in scene if l != label)[:400]
+        content.append({"type": "text", "text": (
+            f"It lives in a little scene with: {others or 'nothing else yet'}."
+            + (f" The story so far: \"{story}\"." if story else "")
+            + " Make a fresh, characterful take that fits this scene and story (pose, colours, small props or costume), different from a generic version, but still instantly recognisable.")})
     return call_claude(SYSTEM, content, SCHEMA)
 
 
@@ -131,25 +145,46 @@ STORY_SCHEMA = {
         "title": {"type": "string"},
         "caption": {"type": "string"},
         "mood": {"type": "string", "enum": MOODS},
+        "add": {"type": "array", "items": {"type": "string"}},
+        "layout": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "label": {"type": "string"},
+                    "spot": {"type": "string", "enum": ["center", "left", "right", "front_left", "front_right", "back_left", "back_right", "sky_left", "sky_right", "sky"]},
+                },
+                "required": ["label", "spot"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["title", "caption", "mood"],
+    "required": ["title", "caption", "mood", "add", "layout"],
     "additionalProperties": False,
 }
-STORY_SYSTEM = """You are the set designer of a live drawing app. People draw doodles in the air; they become little 3D toys in one shared scene. Given the things in the scene, invent a tiny, warm, surprising story that connects ALL of them.
+STORY_SYSTEM = """You are the playful storyteller and set designer of a live drawing app shown at an art-school final presentation. People draw doodles in the air; they become little 3D toys in one shared scene, and the story is retold every time something new is drawn.
+
+The tone is a children's fantasy picture book: wonder, small adventures, talking animals and objects, quests, friendship, a little magic.
+
+Given the things in the scene (and the previous story, if any), write the NEXT beat of a fun, surprising story that connects ALL of them. Borrow freely from well-known tales, myths, fables, films, songs and nursery rhymes that relate to these objects (an angel + a snail + a smiley face might become a tortoise-and-hare race to heaven; a crab + an umbrella might become a Little Mermaid parody). Be witty and specific, never generic. Never call it "a small world" and never say things "meet for the first time".
 
 Answer with:
-- title: 2-6 words, like a picture-book page ("The crab who wanted to fly").
-- caption: ONE sentence, at most 24 words, present tense, that mentions every drawn thing by name and how they relate.
+- title: 2-6 words, like a picture-book or film title.
+- caption: ONE sentence, at most 26 words, present tense, mentioning every drawn thing by name, with a twist or a joke.
 - mood: the light and weather that fits best (garden = warm afternoon with falling leaves, night = moon and stars, sea = underwater with bubbles, village, road, sky, farm, room = cozy indoors, snow, day = plain bright day).
+- add: 0 to 3 props the story needs that are not there yet, chosen ONLY from the app's label list (spaces as underscores), e.g. ["moon", "castle"].
+- layout: where each thing in the scene (and each prop you add) should stand so the picture tells the story: center (the hero), left, right, front_left, front_right, back_left, back_right, sky_left, sky_right, sky. Characters who talk to each other stand close; things that fly go in the sky.
 No emoji, no quotes."""
 
 
-def ask_story(labels, draft):
+def ask_story(labels, draft, vocab=None, previous=""):
     things = ", ".join(l.replace("_", " ") for l in labels[:20])
     text = f"Things in the scene: {things}."
-    if draft:
-        text += f" (A simple rule-based draft said: \"{draft}\". Do better.)"
-    return call_claude(STORY_SYSTEM, [{"type": "text", "text": text}], STORY_SCHEMA, 2000)
+    if previous:
+        text += f" The previous story: \"{previous}\". Continue it with the new things."
+    if vocab:
+        text += f"\nLabels the app can add: {', '.join(vocab)}."
+    return call_claude(STORY_SYSTEM, [{"type": "text", "text": text}], STORY_SCHEMA, 3000)
 
 
 # ── voice: a spoken sentence → a short list of scene edits ───────────────────
@@ -218,6 +253,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
+        if "/." in self.path:                     # never serve hidden files (like the key)
+            return self.send_json(404, {"error": "not found"})
         if self.path.startswith("/api/status"):
             cached = [f[:-5] for f in os.listdir(CACHE) if f.endswith(".json")] if os.path.isdir(CACHE) else []
             return self.send_json(200, {"ai": client is not None, "model": MODEL if client else "", "cached": cached})
@@ -237,7 +274,10 @@ class Handler(SimpleHTTPRequestHandler):
                 req = self.read_json()
                 if self.path.startswith("/api/story"):
                     labels = [safe(str(l)) for l in req.get("labels", [])][:20]
-                    out = ask_story(labels, str(req.get("draft", ""))[:300]) if labels else None
+                    vocab = [safe(str(l)) for l in req.get("vocab", [])][:400]
+                    out = ask_story(labels, "", vocab, str(req.get("previous", ""))[:300]) if labels else None
+                    if out:   # only props the app can really build
+                        out["add"] = [safe(a) for a in out.get("add", []) if safe(a) in vocab][:3]
                 else:
                     text = str(req.get("text", ""))[:300]
                     scene = [safe(str(l)) for l in req.get("scene", [])][:30]
@@ -255,16 +295,19 @@ class Handler(SimpleHTTPRequestHandler):
         if not label:
             return self.send_json(400, {"error": "no label"})
         path = os.path.join(CACHE, label + ".json")
-        if os.path.exists(path):                       # made before: instant
+        fresh = bool(req.get("fresh")) and client is not None
+        if os.path.exists(path) and not fresh:          # made before: instant
             with open(path) as f:
                 return self.send_json(200, json.load(f))
         if client is None:
             return self.send_json(503, {"error": "Claude is off"})
-        print(f"  asking Claude for a {label}…")
-        spec = ask_claude(label, req.get("image"))
+        scene = [safe(str(l)) for l in req.get("scene", [])][:20]
+        story = str(req.get("story", ""))[:300]
+        print(f"  asking Claude for a {label}" + (" (fresh, for this scene)" if fresh else "") + "…")
+        spec = ask_claude(label, req.get("image"), scene, story)
         if not spec or not spec.get("parts"):
             return self.send_json(502, {"error": "no model"})
-        os.makedirs(CACHE, exist_ok=True)
+        os.makedirs(CACHE, exist_ok=True)              # the latest one is kept for offline use
         with open(path, "w") as f:
             json.dump(spec, f, separators=(",", ":"))
         return self.send_json(200, spec)

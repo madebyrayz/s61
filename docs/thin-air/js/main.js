@@ -24,7 +24,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { sense, loadVision, updateVision } from './vision.js';
-import { loadRecognizer, classify, setFavourites } from './recognize.js';
+import { loadRecognizer, classify, setFavourites, allLabels } from './recognize.js';
 import { loadRefiner } from './refine.js';
 import { view, project, unproject, drawLine, style, tickBoil, inkColour } from './ink.js';
 import { creatures, spawn, setLabel, refineCreature, updateCreatures, drawCreatures, removeLast, clearAll, remove, creatureAt, tickDying, eraseCreatures, FAVOURITES } from './creatures.js';
@@ -32,7 +32,7 @@ import { drawSight, updatePanel } from './sight.js';
 import { sound, unlockSound, birth, ambient } from './sounds.js';
 import { composeStory, setMood } from './story.js';
 import { initVoice, toggleVoice, voiceSupported } from './voice.js';
-import { initWorld, resizeWorld, syncLive, makeObject, updateWorld, objects, objectAt, removeObject, clearWorld, nudge, startle, drop, setGuess, CRAYONS, ai } from './world3d.js';
+import { initWorld, resizeWorld, syncLive, makeObject, updateWorld, objects, objectAt, removeObject, clearWorld, nudge, startle, drop, setGuess, CRAYONS, ai, spawnModel, placeAt, worldSize } from './world3d.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam'), canvas = $('ink'), g = canvas.getContext('2d');
@@ -236,7 +236,7 @@ function undo() {
   if (last3d && (!last2d || last3d.born > performance.now() - last2d.age * 1000)) removeObject(last3d);
   else if (last2d) removeLast();
 }
-function clear() { for (const k in pens) delete pens[k]; clearAll(); clearWorld(); selected = null; }
+function clear() { for (const k in pens) delete pens[k]; clearAll(); clearWorld(); selected = null; ai.story = ''; }
 // 2D / 3D mode.
 //   2D: the earlier build: drawings come alive as line creatures (Refine works here).
 //   3D: drawings become solid low-poly models in one scene, and the scene keeps
@@ -288,22 +288,50 @@ function showStory(title, caption) {
   storyTimer = setTimeout(() => document.body.classList.remove('story-on'), 10000);
 }
 function tellStory() {
-  const st = composeStory();          // rule-based: arranges the scene right away
+  // rule-based first: arranges the scene right away (with Claude on, Claude picks the props)
+  const st = composeStory({ props: !ai.ready });
   if (!st) return;
-  showStory(st.title, st.caption);
-  if (!ai.ready) return;
-  // with Claude: ask for a freer story about the same things, and swap it in
+  if (!ai.ready) { showStory(st.title, st.caption); return; }
+  // with Claude: the next beat of a picture-book story, its mood, props and layout
   const ask = ++storyAsk;
   $('story').classList.add('thinking');
-  fetch('api/story', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: st.labels, draft: st.caption }) })
+  if (!document.body.classList.contains('story-on')) showStory('…', 'Claude is imagining the story');
+  fetch('api/story', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: st.labels, previous: ai.story, vocab: allLabels() }) })
     .then((r) => (r.ok ? r.json() : null))
     .then((out) => {
-      if (ask !== storyAsk || !out?.title) return;      // a newer story started meanwhile
-      if (out.mood && out.mood !== st.mood) setMood(out.mood);
-      showStory(out.title, out.caption);
+      if (ask !== storyAsk) return;                     // a newer story started meanwhile
+      if (!out?.title) { showStory(st.title, st.caption); return; }
+      applyClaudeStory(out);
     })
-    .catch(() => {})
+    .catch(() => showStory(st.title, st.caption))
     .finally(() => $('story').classList.remove('thinking'));
+}
+// Claude's story → the scene: light and weather, the props it asked for, and
+// where everyone stands. Everything glides there (nothing jumps).
+function applyClaudeStory(out) {
+  const { W, H } = worldSize();
+  setMood(out.mood);
+  ai.story = `${out.title}: ${out.caption}`;
+  showStory(out.title, out.caption);
+  // props: keep the ones still wanted, remove the rest, add the new ones
+  const want = [...(out.add || [])];
+  for (const o of [...objects]) if (o.added) { const i = want.indexOf(o.label); if (i >= 0) want.splice(i, 1); else removeObject(o); }
+  for (const label of want) spawnModel(label, { x: (Math.random() - 0.5) * W * 0.6, y: 0, z: -300 }, 110, CRAYONS[Math.floor(Math.random() * 5)]);
+  // layout
+  const SPOT = {
+    center: [0, -250], left: [-0.3, -200], right: [0.3, -200], front_left: [-0.2, 60], front_right: [0.2, 60],
+    back_left: [-0.32, -650], back_right: [0.32, -650], sky_left: [-0.3, -350], sky_right: [0.3, -350], sky: [0, -450],
+  };
+  const used = new Set();
+  for (const { label, spot } of out.layout || []) {
+    const o = objects.find((q) => q.label === label && !used.has(q));
+    const s = SPOT[spot];
+    if (!o || !s) continue;
+    used.add(o);
+    const x = s[0] * W + (Math.random() - 0.5) * 30;
+    if (spot.startsWith('sky')) { placeAt(o, x, s[1], 'sky'); o.home.y = H / 2 - H * (0.16 + Math.random() * 0.1); }
+    else placeAt(o, x, s[1], o.place === 'sky' || o.place === 'water' ? 'ground' : o.place);
+  }
 }
 // Refine on: new drawings snap to a clean doodle. Turning it off brings every
 // living drawing back to exactly your own lines (and on again refines them).
@@ -318,9 +346,9 @@ function toggleRefine() {
 function toggleClaude() {
   if (!ai.ready) { showPill('Claude is off: run python3 server.py with your sign-in (see README)', 0); return; }
   ai.always = !ai.always;
-  $('b-claude').classList.toggle('active', ai.always);
-  for (const o of objects) if (!o.added) setGuess(o, o.gi);
-  showPill(ai.always ? '✦  Claude builds every 3D model' : '✦  Built-in 3D models (Claude only fills gaps)', 0);
+  document.body.classList.toggle('ai-always', ai.always);
+  for (const o of objects) if (!o.added) { if (!ai.always) delete o.spec; setGuess(o, o.gi); }
+  showPill(ai.always ? '✦  Claude builds every 3D model, fresh for this scene' : '✦  Built-in 3D models (Claude only fills gaps)', 0);
 }
 // 🎙 Talk: say what should change ("add a moon", "make the cat bigger")
 initVoice({ pill: (t) => showPill(t, 0), story: spatialize, clear: () => clear() });
@@ -553,7 +581,7 @@ function loop(now) {
 
   // each person's number, small, above their head, in their colour
   // (the badge glides after the head instead of jumping with every frame)
-  for (const p of sense.people) {
+  for (const p of ui.sight ? sense.people : []) {   // (Overlay only)
     const a = p.anchors;
     if (!a) continue;
     const b = (badges[p.id] ??= { x: a.head.x, y: a.head.y });

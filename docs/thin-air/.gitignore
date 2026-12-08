@@ -1,0 +1,2 @@
+# your Anthropic key (read by server.py) must never be committed
+.anthropic-key

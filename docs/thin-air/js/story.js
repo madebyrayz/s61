@@ -136,7 +136,7 @@ export function setMood(id) {
 // ── compose ──────────────────────────────────────────────────────────────────
 // Returns { title, caption, mood, labels } after arranging the scene.
 let lastStory = '';
-export function composeStory() {
+export function composeStory({ props = true } = {}) {
   const { W, H } = worldSize();
   const drawn = objects.filter((o) => !o.added);
   if (!drawn.length) return null;
@@ -159,8 +159,8 @@ export function composeStory() {
   // The scene keeps evolving with every new drawing. If the story changed, what
   // the old story added (its sun, its stars…) goes away; if it's the same
   // story, those stay where they are instead of popping in again.
-  const same = story.id === lastStory && objects.some((o) => o.added);
-  if (!same) for (const o of [...objects]) if (o.added) { const i = objects.indexOf(o); if (i >= 0) { objects.splice(i, 1); o.holder.parent?.remove(o.holder); } }
+  const same = !props || (story.id === lastStory && objects.some((o) => o.added));
+  if (!same && props) for (const o of [...objects]) if (o.added) { const i = objects.indexOf(o); if (i >= 0) { objects.splice(i, 1); o.holder.parent?.remove(o.holder); } }
   lastStory = story.id;
 
   // 1. arrange: focal in the middle and a bit back, others around it
