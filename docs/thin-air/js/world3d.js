@@ -433,6 +433,13 @@ export function setLight(sky = 0xffffff, ground = 0x50586a, sun = 0xffffff, k = 
   sunLight.color.set(sun); sunLight.intensity = 2.2 * k;
 }
 
+// The story makes an object DO something for a few seconds:
+//   act(saucer, 'enter', toilet), act(toilet, 'open'), act(drill, 'spin')…
+export function act(o, action, target = null, dur = 3) {
+  if (action === 'open' || action === 'close') { o.lidOpen = action === 'open'; if (!o.model?.parts.some((p) => p.kind === 'hinge')) action = 'nod'; }
+  o.act = { action, target, t: 0, dur };
+}
+
 // Dropped after being carried: settle back into the scene
 export function drop(o) { o.grabbedBy = null; settle(o); }
 
@@ -511,14 +518,16 @@ function animate(o, dt) {
   }
   // wings flap, wheels and blades spin
   if (o.model) for (const p of o.model.parts) {
-    if (p.kind === 'spin') p.g.rotation[p.axis] -= dt * (o.move === 'drive' ? 2.5 * Math.cos(t * 0.25) : 2);
+    if (p.kind === 'spin') p.g.rotation[p.axis] -= dt * (o.move === 'drive' ? 2.5 * Math.cos(t * 0.25) : 2) * (o.spinBoost || 1);
+    else if (p.kind === 'hinge') p.g.rotation.z += ((o.lidOpen ? 1.15 : 0) - p.g.rotation.z) * Math.min(1, dt * 4);   // lids swing open / shut
     else if (p.flapY) p.g.rotation.y = (p.kind === 'wingL' ? 1 : -1) * Math.sin(t * 6) * 0.6;
     else p.g.rotation.x = (p.kind === 'wingL' ? 1 : -1) * Math.sin(t * 6) * 0.35;
   }
   // coming alive: a little pop
   const pop = age < 0.6 ? 1 + Math.sin((age / 0.6) * Math.PI) * 0.15 : 1;
   o.growNow = (o.growNow ?? 1) + ((o.grow || 1) - (o.growNow ?? 1)) * Math.min(1, dt * 2);
-  g.scale.setScalar(pop * o.growNow);
+  o.actNow = (o.actNow ?? 1) + ((o.actScale ?? 1) - (o.actNow ?? 1)) * Math.min(1, dt * 5);
+  g.scale.setScalar(pop * o.growNow * o.actNow);
   // startled: jump, spin, calm down
   o.startle = Math.max(0, o.startle - dt * 0.6);
   const jolt = o.startle * o.startle;
@@ -563,6 +572,33 @@ function animate(o, dt) {
       break;
     default:        // anything else: barely floats and turns a little, to show it's 3D
       y += Math.sin(t * 0.7) * 3;    // (no turning around: it just floats a little)
+  }
+  // ── the story's current beat for this object (see act() below) ──
+  const A = o.act;
+  if (A && objects.includes(o)) {
+    A.t += dt;
+    const k = Math.min(1, A.t / 0.8) * Math.min(1, Math.max(0, (A.dur - A.t) / 0.6));   // ease in, ease out
+    const T = A.target && objects.includes(A.target) ? A.target : null;
+    const tp = T ? T.holder.position : null, tS = T ? (T.model?.half || T.size * 0.5) : 0;
+    const side = tp ? (o.home.x <= tp.x ? -1 : 1) : 1;
+    const mix = (ax, ay, az) => { x += (ax - x) * k; y += (ay - y) * k; z += (az - z) * k; };
+    switch (A.action) {
+      case 'approach': case 'chase': if (tp) mix(tp.x + side * (tS + S * 0.7), tp.y, tp.z + 20); if (A.action === 'chase') y += Math.abs(Math.sin(t * 9)) * 6 * k; break;
+      case 'flee': if (tp) { x += side * S * 1.6 * k; y += Math.abs(Math.sin(t * 10)) * 6 * k; } break;
+      case 'hover_over': if (tp) mix(tp.x, tp.y + tS + S * 0.9, tp.z); y += Math.sin(t * 3) * 5 * k; break;
+      case 'enter': if (tp) { const q = Math.min(1, A.t / 1.2), down = Math.sin(Math.min(1, A.t / A.dur) * Math.PI); mix(tp.x, tp.y + tS * (1.6 - down * 1.4), tp.z); o.actScale = 1 - 0.75 * down * q; } break;
+      case 'circle': if (tp) { const a = A.t * 2.2; mix(tp.x + Math.cos(a) * (tS + S), tp.y + tS * 0.6 + Math.sin(a * 2) * 8, tp.z + Math.sin(a) * (tS + S)); } break;
+      case 'bump': if (tp) { const hit = Math.sin(Math.min(1, A.t / 1.4) * Math.PI); x += (tp.x + side * (tS + S * 0.45) - x) * hit * k; if (A.t > 0.65 && !A.hit) { A.hit = true; T.startle = 0.8; } } break;
+      case 'spin': x += Math.sin(t * 40) * 1.5 * k; o.spinBoost = 6; break;
+      case 'shake': g.rotation.z += Math.sin(t * 30) * 0.12 * k; break;
+      case 'hop': y += Math.abs(Math.sin(A.t * 4)) * S * 0.45 * k; break;
+      case 'nod': g.rotation.z += Math.sin(A.t * 6) * 0.15 * k; break;
+      case 'celebrate': y += Math.abs(Math.sin(A.t * 5)) * S * 0.35 * k; g.rotation.y += dt * 4 * k; break;
+      case 'grow': o.actScale = 1 + 0.35 * k; break;
+      case 'shrink': o.actScale = 1 - 0.4 * k; break;
+      case 'sleep': g.rotation.z += 0.25 * k; y -= S * 0.1 * k; break;
+    }
+    if (A.t >= A.dur) { o.act = null; o.actScale = 1; o.spinBoost = 1; }
   }
   y += jolt * S * 0.8;
   g.rotation.x = jolt * Math.sin(t * 20) * 0.4;

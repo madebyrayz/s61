@@ -23,8 +23,7 @@ Claude is optional. Without it, the page uses its own built-in models.
 To turn it on:
     pip install anthropic
     ant auth login          # or: export ANTHROPIC_API_KEY=...   (in your terminal)
-    # or put the key alone in a file named .anthropic-key next to this script
-    # (.gitignore keeps it out of git, and this server never serves hidden files)
+    # or put the key alone in ~/.config/thin-air/anthropic-key (outside this folder)
 The key is never sent to the browser.
 """
 
@@ -41,7 +40,8 @@ MODEL = os.environ.get("THIN_AIR_MODEL", "claude-opus-5-5")
 
 # ── Claude (optional) ────────────────────────────────────────────────────────
 client = None
-KEY_FILE = os.path.join(HERE, ".anthropic-key")   # optional, ignored by git, never served
+# optional key file, kept OUTSIDE the served folder
+KEY_FILE = os.path.expanduser("~/.config/thin-air/anthropic-key")
 try:
     import anthropic
 
@@ -71,7 +71,7 @@ SCHEMA = {
                     "position": VEC3,
                     "scale": VEC3,
                     "rotation": VEC3,
-                    "group": {"type": "string", "enum": ["body", "wingL", "wingR", "spin"]},
+                    "group": {"type": "string", "enum": ["body", "wingL", "wingR", "spin", "hinge"]},
                 },
                 "required": ["shape", "color", "position", "scale", "rotation", "group"],
                 "additionalProperties": False,
@@ -92,7 +92,7 @@ Each part has:
 - scale: the full size [width, height, depth] (a sphere with [0.4, 0.4, 0.4] is 0.4 across; flatten or stretch freely).
 - rotation: [x, y, z] in radians (Euler XYZ).
 - color: a hex colour like "#e9564b". Use natural, friendly colours (cartoon / clay look).
-- group: "body" for most parts; "wingL" / "wingR" for wings that should flap (the left wing at +z, the right wing at -z); "spin" for wheels, propellers or blades that should turn around their own centre (wheels: rotation [1.5708, 0, 0] so they face the viewer).
+- group: "body" for most parts; "wingL" / "wingR" for wings that should flap (the left wing at +z, the right wing at -z); "spin" for wheels, propellers, drill bits or blades that should turn around their own centre (wheels: rotation [1.5708, 0, 0] so they face the viewer); "hinge" for ONE part that can swing open (a toilet lid, a box lid, a door, a hatch, a beak or mouth): it opens upward around its back top edge, so give it to the lid itself.
 
 Make it instantly recognisable from the side with a slight 3/4 view: get the silhouette and the 2-4 defining features right (a crab: wide flat red shell, two big claws in front, eight thin legs, eyes on stalks; a giraffe: very long neck and legs, spots). Use 10 to 40 parts. Mirror left/right parts with +z/-z. Eyes are small dark spheres. No text, no ground plane, no base unless it is part of the thing."""
 
@@ -139,6 +139,7 @@ def ask_claude(label, image_b64=None, scene=None, story=""):
 
 # ── stories: Claude names the scene and writes one line about it ─────────────
 MOODS = ["garden", "night", "sea", "village", "road", "sky", "farm", "room", "snow", "day"]
+ACTIONS = ["approach", "hover_over", "enter", "circle", "bump", "chase", "flee", "open", "close", "spin", "shake", "hop", "nod", "celebrate", "grow", "shrink", "sleep"]
 STORY_SCHEMA = {
     "type": "object",
     "properties": {
@@ -158,8 +159,21 @@ STORY_SCHEMA = {
                 "additionalProperties": False,
             },
         },
+        "beats": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "actor": {"type": "string"},
+                    "action": {"type": "string", "enum": ACTIONS},
+                    "target": {"type": "string"},
+                },
+                "required": ["actor", "action", "target"],
+                "additionalProperties": False,
+            },
+        },
     },
-    "required": ["title", "caption", "mood", "add", "layout"],
+    "required": ["title", "caption", "mood", "add", "layout", "beats"],
     "additionalProperties": False,
 }
 STORY_SYSTEM = """You are the playful storyteller and set designer of a live drawing app shown at an art-school final presentation. People draw doodles in the air; they become little 3D toys in one shared scene, and the story is retold every time something new is drawn.
@@ -174,6 +188,7 @@ Answer with:
 - mood: the light and weather that fits best (garden = warm afternoon with falling leaves, night = moon and stars, sea = underwater with bubbles, village, road, sky, farm, room = cozy indoors, snow, day = plain bright day).
 - add: 0 to 3 props the story needs that are not there yet, chosen ONLY from the app's label list (spaces as underscores), e.g. ["moon", "castle"].
 - layout: where each thing in the scene (and each prop you add) should stand so the picture tells the story: center (the hero), left, right, front_left, front_right, back_left, back_right, sky_left, sky_right, sky. Characters who talk to each other stand close; things that fly go in the sky.
+- beats: the story ACTED OUT by the 3D toys, 3 to 8 short beats played in order and looped, each about 3 seconds: actor (a thing in the scene) does action to target (another thing, or "" when none). Actions: approach (go next to target), hover_over (float above target), enter (go into target, like a saucer diving into a toilet, then pop out), circle (fly around target), bump (bump into target, which wobbles), chase / flee (target), open / close (its own lid, door or mouth swings), spin (its wheels, drill bit or blades whirr and it vibrates, e.g. a drill fixing something: approach first, then spin), shake, hop, nod, celebrate, grow, shrink, sleep. Make the beats tell the caption's story with cause and effect (the toilet opens, the saucer enters, the toilet shakes, the drill approaches and spins to fix it, everyone celebrates).
 No emoji, no quotes."""
 
 
@@ -237,7 +252,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=HERE, **k)
 
     def log_message(self, fmt, *args):   # quieter: only API calls
-        if "/api/" in (args[0] if args else ""):
+        if args and "/api/" in str(args[0]):
             sys.stderr.write("  " + fmt % args + "\n")
 
     def send_json(self, code, obj):
@@ -253,7 +268,8 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_GET(self):
-        if "/." in self.path:                     # never serve hidden files (like the key)
+        from urllib.parse import unquote, urlsplit
+        if "/." in unquote(urlsplit(self.path).path):   # never serve hidden files (even written as %2E)
             return self.send_json(404, {"error": "not found"})
         if self.path.startswith("/api/status"):
             cached = [f[:-5] for f in os.listdir(CACHE) if f.endswith(".json")] if os.path.isdir(CACHE) else []

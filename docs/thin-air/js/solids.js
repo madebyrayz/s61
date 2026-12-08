@@ -696,9 +696,13 @@ export function buildSpec(spec, col) {
     const [w, h, d] = (p.scale || [0.2, 0.2, 0.2]).map((v) => Math.max(0.005, Math.min(3, Math.abs(Number(v) || 0.2))));
     const rot = (p.rotation || [0, 0, 0]).map(Number);
     const c = /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : 'main';
-    const g = ['wingL', 'wingR', 'spin'].includes(p.group) ? p.group : null;
+    const g = ['wingL', 'wingR', 'spin', 'hinge'].includes(p.group) ? p.group : null;
     if (g) {
-      if (!groups[g] || g === 'spin') {   // every spinning piece turns around its own centre
+      if (g === 'hinge' && !groups.hinge) {
+        // a lid / door / hatch / mouth: it swings open around its back top edge
+        k.part('hinge', x - w / 2, y + h / 2, z, 'z');
+        groups.hinge = k.cur;
+      } else if (!groups[g] || g === 'spin') {   // every spinning piece turns around its own centre
         k.part(g, g === 'spin' ? x : 0, y, g === 'spin' ? z : 0, g === 'spin' ? (Math.abs(rot[0]) > 1 ? 'z' : 'y') : 'z');
         groups[g] = k.cur;
       } else k.cur = groups[g];

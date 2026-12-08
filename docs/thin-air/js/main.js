@@ -32,7 +32,7 @@ import { drawSight, updatePanel } from './sight.js';
 import { sound, unlockSound, birth, ambient } from './sounds.js';
 import { composeStory, setMood } from './story.js';
 import { initVoice, toggleVoice, voiceSupported } from './voice.js';
-import { initWorld, resizeWorld, syncLive, makeObject, updateWorld, objects, objectAt, removeObject, clearWorld, nudge, startle, drop, setGuess, CRAYONS, ai, spawnModel, placeAt, worldSize } from './world3d.js';
+import { initWorld, resizeWorld, syncLive, makeObject, updateWorld, objects, objectAt, removeObject, clearWorld, setGuess, CRAYONS, ai, spawnModel, placeAt, worldSize, act } from './world3d.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam'), canvas = $('ink'), g = canvas.getContext('2d');
@@ -54,7 +54,7 @@ resizeWorld();
 
 // ── app state ────────────────────────────────────────────────────────────────
 // crayon = 3D mode (draw 3D tubes; each drawing becomes a 3D model when finished)
-const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: true, refine: true, body: false, filter: true, move: false };
+const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: true, refine: true, body: false, filter: true };
 let lastGuess = null;    // newest top-5 guesses (for the overlay)
 let selected = null;     // drawing picked with the mouse (Delete removes it)
 const chips = [];        // name labels that fade in after a drawing comes alive
@@ -137,7 +137,7 @@ function finish(pen) {
 }
 
 // Erase: rub out unfinished lines (anyone's) and living drawings.
-function eraseAt(x, y, r = ERASER) {
+function eraseAt(x, y, r = ERASER, objectsToo = false) {
   for (const pen of Object.values(pens)) {
     const out = [];
     for (const s of pen.strokes) {
@@ -153,47 +153,25 @@ function eraseAt(x, y, r = ERASER) {
     pen.strokes = out;
   }
   eraseCreatures(x, y, r);
-  const o = objectAt(x, y, 0);       // 3D objects can always be rubbed out
-  if (o) removeObject(o);
+  if (objectsToo) { const o = objectAt(x, y, 0); if (o) removeObject(o); }   // only the mouse eraser removes 3D objects
 }
 
 // ── mouse / trackpad: always "pen on"; ✨ button or Enter finishes ────────────
 let mouse = null;
 canvas.addEventListener('pointerdown', (e) => {
   mouse = { x: e.clientX, y: e.clientY, moved: 0 };
-  // Move switch on: press on a 3D object to drag it around (off: you just draw)
-  if (!ui.erase && ui.move) { const o = objectAt(e.clientX, e.clientY); if (o) { mouse.obj = o; o.grabbedBy = 'mouse'; return; } }
-  if (ui.erase) eraseAt(e.clientX, e.clientY);
+  if (ui.erase) eraseAt(e.clientX, e.clientY, ERASER, true);
   else strokeStart(penOf(0), 'mouse', e.clientX, e.clientY, 0);
 });
 canvas.addEventListener('pointermove', (e) => {
   if (!mouse) return;
   mouse.moved += Math.hypot(e.clientX - mouse.x, e.clientY - mouse.y);
-  if (mouse.obj) { nudge(mouse.obj, e.clientX - mouse.x, e.clientY - mouse.y); mouse.x = e.clientX; mouse.y = e.clientY; return; }
   mouse.x = e.clientX; mouse.y = e.clientY;
-  if (ui.erase) eraseAt(e.clientX, e.clientY);
+  if (ui.erase) eraseAt(e.clientX, e.clientY, ERASER, true);
   else strokeAdd(penOf(0), 'mouse', e.clientX, e.clientY, 0);
 });
-// Move on: scroll (or two-finger swipe on a trackpad) over a 3D object resizes it
-canvas.addEventListener('wheel', (e) => {
-  if (!ui.move) return;
-  const o = objectAt(e.clientX, e.clientY);
-  if (!o) return;
-  e.preventDefault();
-  const g = Math.min(4, Math.max(0.25, (o.grow || 1) * Math.exp(-e.deltaY * 0.002)));
-  o.userGrow = (o.userGrow || 1) * g / (o.grow || 1);
-  o.grow = g;
-}, { passive: false });
 addEventListener('pointerup', (e) => {
   if (!mouse) return;
-  if (mouse.obj) {
-    const o = mouse.obj;
-    if (inBin(e.clientX, e.clientY)) removeObject(o);
-    else if (mouse.moved < 4 && o.guesses.length > 1) {   // a click: try the AI's next guess
-      drop(o); setGuess(o, (o.gi + 1) % o.guesses.length); chips.push({ o, t: performance.now() });
-    } else drop(o);
-    mouse = null; return;
-  }
   const pen = penOf(0);
   if (mouse.moved < 4 && !ui.erase) {
     // a click: select a drawing; click it again → the AI's next guess
@@ -236,7 +214,7 @@ function undo() {
   if (last3d && (!last2d || last3d.born > performance.now() - last2d.age * 1000)) removeObject(last3d);
   else if (last2d) removeLast();
 }
-function clear() { for (const k in pens) delete pens[k]; clearAll(); clearWorld(); selected = null; ai.story = ''; }
+function clear() { for (const k in pens) delete pens[k]; clearAll(); clearWorld(); selected = null; ai.story = ''; playBeats([]); }
 // 2D / 3D mode.
 //   2D: the earlier build: drawings come alive as line creatures (Refine works here).
 //   3D: drawings become solid low-poly models in one scene, and the scene keeps
@@ -306,6 +284,23 @@ function tellStory() {
     .catch(() => showStory(st.title, st.caption))
     .finally(() => $('story').classList.remove('thinking'));
 }
+// The story, acted out: Claude's beats play one after another (about 3 s each)
+// and loop, until the next drawing brings a new story.
+let beats = [], beatI = 0, beatTimer = 0;
+function playBeats(list) {
+  clearTimeout(beatTimer);
+  beats = list || []; beatI = 0;
+  const next = () => {
+    if (!beats.length) return;
+    const b = beats[beatI++ % beats.length];
+    const find = (l) => objects.filter((q) => q.label === l).pop() || null;
+    const who = find(b.actor), target = b.target ? find(b.target) : null;
+    if (who && !ui.paused) act(who, b.action, target, 3);
+    // a beat that is about someone else reacting starts together with this one
+    beatTimer = setTimeout(next, b.action === 'open' || b.action === 'close' ? 900 : 3000);
+  };
+  beatTimer = setTimeout(next, 1500);
+}
 // Claude's story → the scene: light and weather, the props it asked for, and
 // where everyone stands. Everything glides there (nothing jumps).
 function applyClaudeStory(out) {
@@ -332,6 +327,7 @@ function applyClaudeStory(out) {
     if (spot.startsWith('sky')) { placeAt(o, x, s[1], 'sky'); o.home.y = H / 2 - H * (0.16 + Math.random() * 0.1); }
     else placeAt(o, x, s[1], o.place === 'sky' || o.place === 'water' ? 'ground' : o.place);
   }
+  playBeats(out.beats);
 }
 // Refine on: new drawings snap to a clean doodle. Turning it off brings every
 // living drawing back to exactly your own lines (and on again refines them).
@@ -362,14 +358,6 @@ function toggleFilter() {
   $('b-filter').classList.toggle('active', ui.filter);
   showPill(ui.filter ? '〰  Filter on: plain lines and squiggles disappear' : '〰  Filter off: every mark comes alive, even a line', 0);
 }
-// Move: may people pick up and carry the 3D objects? (off by default, so a
-// pinch near an object always draws and the scene stays as the story set it)
-function toggleMove() {
-  ui.move = !ui.move;
-  $('b-move').classList.toggle('active', ui.move);
-  document.body.classList.toggle('moving', ui.move);
-  showPill(ui.move ? '✋  Move on: pinch to carry, pinch with your other hand and pull to resize' : '✋  Move off: objects stay put, pinching always draws', 0);
-}
 function toggleSound() {
   sound.on = !sound.on;
   unlockSound();
@@ -389,7 +377,6 @@ $('b-refine').onclick = toggleRefine;
 $('b-claude').onclick = toggleClaude;
 $('b-talk').onclick = toggleTalk;
 $('b-filter').onclick = toggleFilter;
-$('b-move').onclick = toggleMove;
 if (!voiceSupported) document.body.classList.add('no-voice');
 addEventListener('pointerdown', () => unlockSound(), { once: true });
 addEventListener('keydown', (e) => {
@@ -403,7 +390,6 @@ addEventListener('keydown', (e) => {
   if (k === 'a') toggleClaude();
   if (k === 't') toggleTalk();
   if (k === 'f') toggleFilter();
-  if (k === 'o') toggleMove();
   if (k === 'b') { ui.body = !ui.body; showPill(ui.body ? '🧍  Drawings can land on people' : '✎  Drawings stay where you drew them', 0); }
   if (k === 'enter') finishAll();
   if (k === 'v') toggleSight();
@@ -575,9 +561,6 @@ function loop(now) {
   }
 
   // the bin: appears while a 3D object is being carried; drop it there to delete
-  const carrying = objects.some((o) => o.grabbedBy);
-  binK += ((carrying ? 1 : 0) - binK) * Math.min(1, dt * 8);
-  if (binK > 0.02) drawBin();
 
   // each person's number, small, above their head, in their colour
   // (the badge glides after the head instead of jumping with every frame)
@@ -610,11 +593,10 @@ function loop(now) {
 // ── pinch pen ────────────────────────────────────────────────────────────────
 // Every hand draws on its own, into its person's drawing, in their colour.
 // Extra moves in 3D crayon mode:
-//   • pinch ON a finished object → grab it and move it
 //   • both hands of one person pinching → a ribbon between the hands
 //   • one hand held open → a colour palette on its fingertips; touch a colour
 //     with the other hand's index fingertip to pick it
-const hs = {};             // per hand: { was (pinching last frame), grab, ribbon }
+const hs = {};             // per hand: { was (pinching last frame), ribbon }
 let palettes = [];         // open hands showing a palette this frame
 const FINGERTIPS = [4, 8, 12, 16, 20];   // thumb, index, middle, ring, pinky
 
@@ -644,12 +626,12 @@ function pinchPen(hands, now) {
 
   // 2. two hands of the same person pinching → ribbon
   const byPerson = {};
-  for (const h of hands) if (h.pinch && !hs[h.id]?.grab) (byPerson[who(h.person)] ??= []).push(h);
+  for (const h of hands) if (h.pinch) (byPerson[who(h.person)] ??= []).push(h);
 
   for (const h of hands) {
     const pen = (h.pen = penOf(h.person));
     pen.on = h.pinch;
-    const st = (hs[h.id] ??= { was: false, grab: null, ribbon: false });
+    const st = (hs[h.id] ??= { was: false, ribbon: false });
 
     // "Lazy brush": the pen tip hangs on a short invisible string behind the
     // pinch point. Trembles shorter than the string don't move it at all.
@@ -665,39 +647,12 @@ function pinchPen(hands, now) {
     st.was = h.pinch;
     if (!h.pinch) {
       strokeEnd(pen, h.id);
-      if (st.grab) { if (inBin(b.x, b.y)) removeObject(st.grab); else drop(st.grab); st.grab = null; }
-      st.ribbon = false; st.scale = null;
+      st.ribbon = false;
       // ✌️ held a moment rubs out (not while pinching)
       if (h.shape === 'peace' && h.held > 0.25) eraseAt(h.cursor.x, h.cursor.y);
       continue;
     }
-    // grab: the pinch started on a finished object
-    if (starting && ui.move) {   // (only with Move on; only finished 3D objects, never doodle lines)
-      const o = objectAt(b.x, b.y);
-      if (o && !o.grabbedBy) { st.grab = o; o.grabbedBy = h.id; }
-    }
-    if (st.grab) { nudge(st.grab, b.x - ox, b.y - oy); continue; }
-    // resize: while one hand holds an object, pinch with the other hand and pull
-    // apart (bigger) or bring together (smaller), like stretching it between them
-    if (ui.move && !st.scale && (starting || !pen.live[h.id])) {
-      const holder = hands.find((q) => q !== h && hs[q.id]?.grab);
-      if (holder) {
-        const ht = holder.tip || holder.pinchPt;
-        st.scale = { o: hs[holder.id].grab, by: holder.id, d0: Math.max(30, Math.hypot(b.x - ht.x, b.y - ht.y)), g0: hs[holder.id].grab.grow || 1 };
-        strokeEnd(pen, h.id);
-      }
-    }
-    if (st.scale) {
-      const holder = hands.find((q) => q.id === st.scale.by);
-      if (holder && hs[holder.id]?.grab === st.scale.o) {
-        const ht = holder.tip || holder.pinchPt, o = st.scale.o;
-        const g = Math.min(4, Math.max(0.25, st.scale.g0 * Math.hypot(b.x - ht.x, b.y - ht.y) / st.scale.d0));
-        o.userGrow = (o.userGrow || 1) * g / (o.grow || 1);   // remembered when the story re-arranges
-        o.grow = g;
-      }
-      continue;
-    }
-
+    // (hands only draw: the 3D objects are moved and sized by the story, never by hands)
     const pair = byPerson[pen.id];
     if (ui.crayon && pair && pair.length >= 2) { st.ribbon = true; strokeEnd(pen, h.id); continue; }
     if (st.ribbon) continue;     // after a ribbon: open the hand before drawing again
@@ -726,17 +681,8 @@ function pinchPen(hands, now) {
     }
   }
 
-  // a fast hand flying past a 3D object startles it (it never pushes it)
-  for (const h of hands) {
-    const st = hs[h.id], c = h.cursor;
-    if (st.last) {
-      const v = Math.hypot(c.x - st.last.x, c.y - st.last.y) / Math.max(0.001, (now - st.last.t) / 1000);
-      if (v > 1400 && !h.pinch) { const o = objectAt(c.x, c.y, 30); if (o && o.startle < 0.3) startle(o); }
-    }
-    st.last = { x: c.x, y: c.y, t: now };
-  }
   for (const id in brush) if (!hands.some((h) => String(h.id) === id)) delete brush[id];
-  for (const id in hs) if (!hands.some((h) => String(h.id) === id)) { if (hs[id].grab) drop(hs[id].grab); delete hs[id]; }
+  for (const id in hs) if (!hands.some((h) => String(h.id) === id)) delete hs[id];
 }
 
 // nothing drawn for a moment after letting go → it comes alive
@@ -853,22 +799,6 @@ function drawTag(text, x, y, col) {
 
 // name chips that fade after a drawing comes alive (when Sight is off)
 // ── the bin ──────────────────────────────────────────────────────────────────
-let binK = 0;
-const badges = {};   // per person: the smoothed spot for their number
-const bin = () => ({ x: W - 70, y: 90, r: 36 });
-function inBin(x, y) { const b = bin(); return binK > 0.5 && Math.hypot(x - b.x, y - b.y) < b.r + 14; }
-function drawBin() {
-  const b = bin(), hot = hands().some((h) => h.tip && Math.hypot(h.tip.x - b.x, h.tip.y - b.y) < b.r + 14) || (mouse && Math.hypot(mouse.x - b.x, mouse.y - b.y) < b.r + 14);
-  g.globalAlpha = binK * (hot ? 0.95 : 0.6);
-  g.strokeStyle = hot ? '#ff6b5e' : '#fff'; g.lineWidth = 1.5;
-  g.beginPath(); g.arc(b.x, b.y, b.r * (hot ? 1.12 : 1), 0, 7); g.stroke();
-  // a little bin icon
-  g.beginPath(); g.moveTo(b.x - 11, b.y - 8); g.lineTo(b.x + 11, b.y - 8);
-  g.moveTo(b.x - 4, b.y - 11); g.lineTo(b.x + 4, b.y - 11);
-  g.moveTo(b.x - 8, b.y - 8); g.lineTo(b.x - 6, b.y + 11); g.lineTo(b.x + 6, b.y + 11); g.lineTo(b.x + 8, b.y - 8);
-  g.stroke();
-  g.globalAlpha = 1;
-}
 const hands = () => sense.hands;
 
 // a percentage, like 0.623 → "62%"

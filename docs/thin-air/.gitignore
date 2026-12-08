@@ -1,2 +1,2 @@
-# your Anthropic key (read by server.py) must never be committed
+# never commit an Anthropic key (server.py reads it from ~/.config/thin-air/anthropic-key)
 .anthropic-key
