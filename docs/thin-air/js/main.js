@@ -266,11 +266,11 @@ function showStory(title, caption) {
   storyTimer = setTimeout(() => document.body.classList.remove('story-on'), 10000);
 }
 function tellStory() {
-  // rule-based first: arranges the scene right away (with Claude on, Claude picks the props)
-  const st = composeStory({ props: !ai.ready });
+  // rule-based first: arranges the scene right away (it never adds anything)
+  const st = composeStory({ props: false });     // (never adds anything: only what was drawn)
   if (!st) return;
   if (!ai.ready) { showStory(st.title, st.caption); return; }
-  // with Claude: the next beat of a picture-book story, its mood, props and layout
+  // with Claude: the next beat of a picture-book story, its mood, layout and acted-out beats
   const ask = ++storyAsk;
   $('story').classList.add('thinking');
   if (!document.body.classList.contains('story-on')) showStory('…', 'Claude is imagining the story');
@@ -301,17 +301,14 @@ function playBeats(list) {
   };
   beatTimer = setTimeout(next, 1500);
 }
-// Claude's story → the scene: light and weather, the props it asked for, and
-// where everyone stands. Everything glides there (nothing jumps).
+// Claude's story → the scene: the light, and where everyone stands. (It never
+// adds anything: every thing on screen is something someone drew.) Everything glides there (nothing jumps).
 function applyClaudeStory(out) {
   const { W, H } = worldSize();
   setMood(out.mood);
   ai.story = `${out.title}: ${out.caption}`;
   showStory(out.title, out.caption);
-  // props: keep the ones still wanted, remove the rest, add the new ones
-  const want = [...(out.add || [])];
-  for (const o of [...objects]) if (o.added) { const i = want.indexOf(o.label); if (i >= 0) want.splice(i, 1); else removeObject(o); }
-  for (const label of want) spawnModel(label, { x: (Math.random() - 0.5) * W * 0.6, y: 0, z: -300 }, 110, CRAYONS[Math.floor(Math.random() * 5)]);
+  for (const o of [...objects]) if (o.added) removeObject(o);   // only what people drew stays
   // layout
   const SPOT = {
     center: [0, -250], left: [-0.3, -200], right: [0.3, -200], front_left: [-0.2, 60], front_right: [0.2, 60],
@@ -346,7 +343,7 @@ function toggleClaude() {
   for (const o of objects) if (!o.added) { if (!ai.always) delete o.spec; setGuess(o, o.gi); }
   showPill(ai.always ? '✦  Claude builds every 3D model, fresh for this scene' : '✦  Built-in 3D models (Claude only fills gaps)', 0);
 }
-// 🎙 Talk: say what should change ("add a moon", "make the cat bigger")
+// 🎙 Talk: say what should change ("make the cat bigger", "make it night")
 initVoice({ pill: (t) => showPill(t, 0), story: spatialize, clear: () => clear() });
 function toggleTalk() {
   const on = toggleVoice();

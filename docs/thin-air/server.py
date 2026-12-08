@@ -146,7 +146,6 @@ STORY_SCHEMA = {
         "title": {"type": "string"},
         "caption": {"type": "string"},
         "mood": {"type": "string", "enum": MOODS},
-        "add": {"type": "array", "items": {"type": "string"}},
         "layout": {
             "type": "array",
             "items": {
@@ -173,12 +172,14 @@ STORY_SCHEMA = {
             },
         },
     },
-    "required": ["title", "caption", "mood", "add", "layout", "beats"],
+    "required": ["title", "caption", "mood", "layout", "beats"],
     "additionalProperties": False,
 }
 STORY_SYSTEM = """You are the playful storyteller and set designer of a live drawing app shown at an art-school final presentation. People draw doodles in the air; they become little 3D toys in one shared scene, and the story is retold every time something new is drawn.
 
 The tone is a children's fantasy picture book: wonder, small adventures, talking animals and objects, quests, friendship, a little magic.
+
+IMPORTANT: everything in the scene was drawn by the people. Use ONLY the things listed. Never add, invent or mention any other character, prop or object (no extra sun, moon, stars, friends or villains). The drawn things themselves are the whole cast; your job is to give THEM a story, motion and interactions with each other.
 
 Given the things in the scene (and the previous story, if any), write the NEXT beat of a fun, surprising story that connects ALL of them. Borrow freely from well-known tales, myths, fables, films, songs and nursery rhymes that relate to these objects (an angel + a snail + a smiley face might become a tortoise-and-hare race to heaven; a crab + an umbrella might become a Little Mermaid parody). Be witty and specific, never generic. Never call it "a small world" and never say things "meet for the first time".
 
@@ -186,8 +187,7 @@ Answer with:
 - title: 2-6 words, like a picture-book or film title.
 - caption: ONE sentence, at most 26 words, present tense, mentioning every drawn thing by name, with a twist or a joke.
 - mood: the light and weather that fits best (garden = warm afternoon with falling leaves, night = moon and stars, sea = underwater with bubbles, village, road, sky, farm, room = cozy indoors, snow, day = plain bright day).
-- add: 0 to 3 props the story needs that are not there yet, chosen ONLY from the app's label list (spaces as underscores), e.g. ["moon", "castle"].
-- layout: where each thing in the scene (and each prop you add) should stand so the picture tells the story: center (the hero), left, right, front_left, front_right, back_left, back_right, sky_left, sky_right, sky. Characters who talk to each other stand close; things that fly go in the sky.
+- layout: where each thing in the scene should stand so the picture tells the story: center (the hero), left, right, front_left, front_right, back_left, back_right, sky_left, sky_right, sky. Characters who talk to each other stand close; things that fly go in the sky.
 - beats: the story ACTED OUT by the 3D toys, 3 to 8 short beats played in order and looped, each about 3 seconds: actor (a thing in the scene) does action to target (another thing, or "" when none). Actions: approach (go next to target), hover_over (float above target), enter (go into target, like a saucer diving into a toilet, then pop out), circle (fly around target), bump (bump into target, which wobbles), chase / flee (target), open / close (its own lid, door or mouth swings), spin (its wheels, drill bit or blades whirr and it vibrates, e.g. a drill fixing something: approach first, then spin), shake, hop, nod, celebrate, grow, shrink, sleep. Make the beats tell the caption's story with cause and effect (the toilet opens, the saucer enters, the toilet shakes, the drill approaches and spins to fix it, everyone celebrates).
 No emoji, no quotes."""
 
@@ -203,7 +203,7 @@ def ask_story(labels, draft, vocab=None, previous=""):
 
 
 # ── voice: a spoken sentence → a short list of scene edits ───────────────────
-OPS = ["add", "remove", "grow", "move", "color", "motion", "mood", "story", "clear"]
+OPS = ["remove", "grow", "move", "color", "motion", "mood", "story", "clear"]
 COMMAND_SCHEMA = {
     "type": "object",
     "properties": {
@@ -228,7 +228,6 @@ COMMAND_SCHEMA = {
 COMMAND_SYSTEM = """You turn what someone SAYS into edits of a small 3D scene of doodles. Answer with a list of actions (usually 1 to 4) and a short friendly reply (at most 10 words).
 
 Each action has op, target and value (use "" when not needed):
-- add: value = the thing to add, as ONE label from the app's list (spaces as underscores, e.g. "hot_air_balloon"); target = an existing thing to put it next to, or "".
 - remove: target = the thing to remove.
 - grow: target = the thing; value = a size factor like "1.6" (bigger) or "0.6" (smaller).
 - move: target = the thing; value = left | right | up | down | closer | farther.
@@ -237,7 +236,7 @@ Each action has op, target and value (use "" when not needed):
 - mood: value = garden | night | sea | village | road | sky | farm | room | snow | day.
 - story: tell a new story about the scene (no target).
 - clear: remove everything.
-target is a label of a thing in the scene, "all", or "last" (the newest). If the person asks for something the app cannot do, return no actions and say so kindly in the reply."""
+target is a label of a thing in the scene, "all", or "last" (the newest). Everything in the scene must be something the people drew: you can never add new things. If the person asks for something the app cannot do (like adding a new thing: tell them to draw it), return no actions and say so kindly in the reply."""
 
 
 def ask_command(text, scene, vocab):
@@ -290,10 +289,10 @@ class Handler(SimpleHTTPRequestHandler):
                 req = self.read_json()
                 if self.path.startswith("/api/story"):
                     labels = [safe(str(l)) for l in req.get("labels", [])][:20]
-                    vocab = [safe(str(l)) for l in req.get("vocab", [])][:400]
-                    out = ask_story(labels, "", vocab, str(req.get("previous", ""))[:300]) if labels else None
-                    if out:   # only props the app can really build
-                        out["add"] = [safe(a) for a in out.get("add", []) if safe(a) in vocab][:3]
+                    out = ask_story(labels, "", None, str(req.get("previous", ""))[:300]) if labels else None
+                    if out:   # only the things that were drawn can appear or act
+                        out["layout"] = [x for x in out.get("layout", []) if safe(x.get("label", "")) in labels]
+                        out["beats"] = [b for b in out.get("beats", []) if safe(b.get("actor", "")) in labels and (not b.get("target") or safe(b["target"]) in labels)]
                 else:
                     text = str(req.get("text", ""))[:300]
                     scene = [safe(str(l)) for l in req.get("scene", [])][:30]

@@ -2,7 +2,7 @@
 // voice.js: talk to the scene.
 //
 // Press 🎙 Talk (or T) and say things like:
-//   "add a moon"            "put a cat next to the tree"
+//   (it never adds new things: only what you drew is on screen)
 //   "make the crab bigger"  "move the house left"     "make the fish red"
 //   "make it night"         "the dog can fly"          "tell a story"
 //   "remove the car"        "clear everything"
@@ -55,7 +55,7 @@ export function toggleVoice() {
   };
   listening = true;
   rec.start();
-  app.pill('🎙  Listening… try "add a moon" or "make it night"');
+  app.pill('🎙  Listening… try "make the cat bigger" or "make it night"');
   return true;
 }
 
@@ -173,7 +173,8 @@ export function run(actions) {
   const said = [];
   for (const a of actions.slice(0, 6)) {
     const op = a.op, v = String(a.value || '');
-    if (op === 'add') {
+    if (op === 'add') {   // (switched off: only what people draw is on screen)
+      app.pill('🎙  Draw it, and it joins the story'); continue;
       const label = allLabels().includes(v) ? v : findLabel(v.replace(/_/g, ' '));
       if (!label) continue;
       const near = a.target ? drawn().filter((o) => o.label === a.target).pop() : null;

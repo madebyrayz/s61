@@ -128,7 +128,7 @@ export const moodNames = Object.keys(MOODS);
 export function setMood(id) {
   const m = MOODS[id];
   if (!m) return false;
-  setAtmosphere(m.motes, 26, m.moteCol);
+  setAtmosphere(null);   // no extra particles: only what was drawn is on screen
   setLight(...m.light);
   return true;
 }
@@ -136,7 +136,7 @@ export function setMood(id) {
 // ── compose ──────────────────────────────────────────────────────────────────
 // Returns { title, caption, mood, labels } after arranging the scene.
 let lastStory = '';
-export function composeStory({ props = true } = {}) {
+export function composeStory({ props = false } = {}) {   // props: add a sun, stars… (off: only what was drawn)
   const { W, H } = worldSize();
   const drawn = objects.filter((o) => !o.added);
   if (!drawn.length) return null;
