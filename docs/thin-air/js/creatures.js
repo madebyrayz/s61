@@ -89,7 +89,7 @@ export function spawn(strokes, guesses, ci = 0) {
   measure(c);
   setLabel(c, 0);
   creatures.push(c);
-  if (creatures.length > 16) creatures.shift();   // keep the scene light
+  // (no limit: everything people draw stays until Erase, Undo or Clear)
   return c;
 }
 

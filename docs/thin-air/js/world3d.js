@@ -309,7 +309,7 @@ export function makeObject(strokes, ribbons, col, guesses) {
   };
   setGuess(o, 0);
   objects.push(o);
-  if (objects.length > 20) removeObject(objects[0]);   // keep the scene light
+  // (no limit: everything people draw stays until Erase, Undo or Clear)
   return o;
 }
 
@@ -329,7 +329,9 @@ export function setGuess(o, gi) {
     o.thinking = false;
     if (!spec || o.label !== label || !objects.includes(o)) return;
     o.spec = { ...spec, label };
-    rebuild(o); o.morph = Math.max(o.morph, 0.1);   // swap in Claude's model, pieces pop in again
+    rebuild(o); o.morph = 0.1;   // swap in Claude's model: its pieces pop in again
+    // (it was Math.max(morph, 0.1): when the first model had finished building,
+    // morph was already 1, the new pieces never popped in and stayed invisible)
   };
   if (o.spec && o.spec.label === label) return;
   if (ai.ready && ai.always && !o.added) { o.thinking = true; askClaudeFresh(o, doodlePNG(o.strokes)).then(done); }
@@ -466,6 +468,13 @@ export function updateWorld(dt, paused) {
     o.box = b;
   }
   if (!paused) separate(dt);
+  // nothing may leave the stage: keep every object's home inside the view
+  for (const o of objects) {
+    const m = (o.size || 60) * (o.grow || 1);
+    o.home.x = Math.max(-W / 2 + m, Math.min(W / 2 - m, o.home.x));
+    o.home.z = Math.max(-900, Math.min(150, o.home.z));
+    if (o.place === 'stay' || o.place === 'sky') o.home.y = Math.max(floorY() + m * 0.5, Math.min(H / 2 - m * 0.6, o.home.y));
+  }
   soundscape(paused ? [] : objects, W, dt);   // every moving thing's voice follows its motion
   // the floor only shows once there is a 3D scene to stand on it
   if (floor) floor.material.opacity += ((objects.length ? 0.07 : 0) - floor.material.opacity) * Math.min(1, dt * 3);

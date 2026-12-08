@@ -169,8 +169,10 @@ export function composeStory({ props = false } = {}) {   // props: add a sun, st
   // whatever you asked for by voice ("make the cat bigger")
   const tall = (o) => Math.max(40, o.model ? o.model.half * 2 : 0, o.size * 1.2);   // its size on screen now (px)
   const fit = (o, px) => Math.min(1.6, Math.max(0.3, px / tall(o))) * (o.userGrow || 1);
-  for (const o of drawn) o.grow = fit(o, Math.min(W, H) * 0.24);
-  g.focal.grow = fit(g.focal, Math.min(W, H) * 0.4);   // the hero of the story
+  // (the more things there are, the smaller each one, so they all fit on stage)
+  const crowd = Math.min(1, Math.sqrt(6 / Math.max(1, drawn.length)));
+  for (const o of drawn) o.grow = fit(o, Math.min(W, H) * 0.24 * crowd);
+  g.focal.grow = fit(g.focal, Math.min(W, H) * 0.4 * crowd);   // the hero of the story
   placeAt(g.focal, 0, -260);
   const rest = drawn.filter((o) => o !== g.focal);
   let left = -1, slot = 0;

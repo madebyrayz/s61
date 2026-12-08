@@ -72,7 +72,7 @@ Several people can draw at once: each person is tracked and gets their own ink c
 | **3** / 2D · 3D | switch mode |
 | **A** / Claude | Claude builds every 3D model (needs `server.py` + sign-in) |
 | **T** / Talk | voice commands (Chrome) |
-| **F** / Filter | a drawing the AI sees as just a line, squiggle or zigzag (or below 8% sure) disappears instead of coming alive (on by default) |
+| **F** / Filter | a drawing the AI sees as just a line, squiggle or zigzag disappears instead of coming alive (on by default) |
 | **B** | drawings can land on people (off by default) |
 | **M** / Sound | sound on / off |
 | **E** / eraser button | mouse eraser |

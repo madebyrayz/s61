@@ -116,9 +116,9 @@ function finish(pen) {
   lastGuess = guesses;
   const top = guesses.length ? guesses : [{ label: pen.strokes.length ? 'doodle' : 'ribbon', p: 0 }];
   // Filter (on by default): a drawing the AI only sees as a plain line, squiggle
-  // or zigzag (or barely recognises at all) is a stray mark, so it just fades away.
-  if (ui.filter && !pen.ribbons.length && guesses.length && (NOT_A_THING.has(guesses[0].label) || guesses[0].p < 0.08)) {
-    showPill(`〰  Just a ${NOT_A_THING.has(guesses[0].label) ? guesses[0].label : 'scribble'}: removed (F turns this filter off)`, pen.ci);
+  // or zigzag is a stray mark, so it just fades away. Everything else is kept.
+  if (ui.filter && !pen.ribbons.length && guesses.length && NOT_A_THING.has(guesses[0].label)) {
+    showPill(`〰  Just a ${guesses[0].label}: removed (F turns this filter off)`, pen.ci);
     pen.strokes = []; pen.ribbons = [];
     return;
   }
