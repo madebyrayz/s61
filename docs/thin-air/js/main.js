@@ -11,11 +11,16 @@
 //               Gesture mode (G key, the older way):
 //                 ✊ fist pen on/off · ☝️ point draws · ✌️ two fingers erase
 //   3. LIVE     let every creature think and move (creatures.js + effects.js)
-//   3D WORLD    (default, "crayon" mode, see world3d.js) lines are 3D tubes,
-//               finished drawings become 3D objects; pinch with both hands for
-//               a ribbon; hold one hand open for a colour palette on its
-//               fingertips; pinch a finished object to grab it. Key 3 switches
-//               back to the flat 2D line mode with its creatures and effects.
+//   2D → 3D     Two ways (the "Live 3D" button / key 3 switches):
+//               • Spatialize (default): you doodle in 2D, your doodles come
+//                 alive as flat line creatures; press ✦ Spatialize and every
+//                 doodle morphs into a 3D model placed in a 3D scene.
+//               • Live 3D: lines are 3D crayon tubes as you draw, and each
+//                 drawing turns into its 3D model as soon as you finish it.
+//               In 3D: pinch with both hands for a ribbon; hold one hand open
+//               for a colour palette on its fingertips; pinch a finished 3D
+//               object to carry it (drop it on the bin to delete it).
+//   SOUND       every recognised thing gets a synthesised voice (sounds.js)
 //   4. PAINT    clear the canvas and draw ink, creatures and the overlay
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -24,7 +29,8 @@ import { loadRecognizer, classify, setFavourites } from './recognize.js';
 import { view, project, unproject, drawLine, style, tickBoil, inkColour } from './ink.js';
 import { creatures, spawn, setLabel, updateCreatures, drawCreatures, removeLast, clearAll, remove, creatureAt, tickDying, eraseCreatures, FAVOURITES } from './creatures.js';
 import { drawSight, updatePanel } from './sight.js';
-import { initWorld, resizeWorld, syncLive, makeObject, updateWorld, objects, objectAt, removeObject, clearWorld, nudge, startle, CRAYONS } from './world3d.js';
+import { sound, unlockSound, birth, ambient } from './sounds.js';
+import { initWorld, resizeWorld, syncLive, makeObject, updateWorld, objects, objectAt, removeObject, clearWorld, nudge, startle, drop, setGuess, CRAYONS } from './world3d.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('cam'), canvas = $('ink'), g = canvas.getContext('2d');
@@ -45,8 +51,8 @@ initWorld($('world'));
 resizeWorld();
 
 // ── app state ────────────────────────────────────────────────────────────────
-const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: true };
-document.body.classList.add('crayon');
+// crayon = Live 3D (draw 3D tubes; each drawing becomes 3D when finished)
+const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: false };
 let lastGuess = null;    // newest top-5 guesses (for the overlay)
 let selected = null;     // drawing picked with the mouse (Delete removes it)
 const chips = [];        // name labels that fade in after a drawing comes alive
@@ -70,7 +76,13 @@ function penOf(personId) {
 // crayon colour of a pen: the one picked from a hand palette, else one per person
 const colOf = (pen) => pen.chosen || CRAYONS[pen.ci % 5];
 // colour slot of a person (0 white, 1 coral, 2 sky …)
-const slotOf = (personId) => sense.people.find((p) => p.id === personId)?.slot ?? 0;
+// (remembered, so a person who is briefly lost by the body tracker keeps it)
+const slotMemory = {};
+const slotOf = (personId) => {
+  const p = sense.people.find((q) => q.id === personId);
+  if (p) slotMemory[personId] = p.slot;
+  return slotMemory[personId] ?? 0;
+};
 
 // ── drawing primitives ───────────────────────────────────────────────────────
 function strokeStart(pen, key, x, y, z) {
@@ -105,10 +117,10 @@ function finish(pen) {
   lastGuess = guesses;
   const top = guesses.length ? guesses : [{ label: pen.strokes.length ? 'doodle' : 'ribbon', p: 0 }];
   if (ui.crayon) {
-    const o = makeObject(pen.strokes, pen.ribbons, colOf(pen), top[0].label);
-    if (o) chips.push({ o, t: performance.now() });
+    const o = makeObject(pen.strokes, pen.ribbons, colOf(pen), top);
+    if (o) { chips.push({ o, t: performance.now() }); birth(o.label); }
   } else {
-    if (pen.strokes.length) chips.push({ c: spawn(pen.strokes, top, pen.ci), t: performance.now() });
+    if (pen.strokes.length) { const c = spawn(pen.strokes, top, pen.ci); chips.push({ c, t: performance.now() }); birth(c.label); }
   }
   pen.strokes = [];
   pen.ribbons = [];
@@ -153,7 +165,14 @@ canvas.addEventListener('pointermove', (e) => {
 });
 addEventListener('pointerup', (e) => {
   if (!mouse) return;
-  if (mouse.obj) { mouse.obj.grabbedBy = null; mouse = null; return; }
+  if (mouse.obj) {
+    const o = mouse.obj;
+    if (inBin(e.clientX, e.clientY)) removeObject(o);
+    else if (mouse.moved < 4 && o.guesses.length > 1) {   // a click: try the AI's next guess
+      drop(o); setGuess(o, (o.gi + 1) % o.guesses.length); chips.push({ o, t: performance.now() });
+    } else drop(o);
+    mouse = null; return;
+  }
   const pen = penOf(0);
   if (mouse.moved < 4 && !ui.erase) {
     // a click: select a drawing; click it again → the AI's next guess
@@ -173,7 +192,6 @@ function select(c) {
 // ── buttons & keys ───────────────────────────────────────────────────────────
 const toggle = (key, id, cls) => { ui[key] = !ui[key]; $(id).classList.toggle('active', ui[key]); if (cls) document.body.classList.toggle(cls, ui[key]); };
 function toggleSight() { toggle('sight', 'b-sight', 'sight-on'); }
-function togglePaper() { style.dark = !style.dark; document.body.classList.toggle('paper', style.dark); $('b-paper').classList.toggle('active', style.dark); }
 function togglePause() {
   ui.paused = !ui.paused;
   $('b-play').classList.toggle('paused', ui.paused);
@@ -192,23 +210,52 @@ function toggleCrayon() {
   finishAll();
   ui.crayon = !ui.crayon;
   document.body.classList.toggle('crayon', ui.crayon);
-  showPill(ui.crayon ? '🖍  3D crayon mode' : '✎  2D line mode', 0);
+  $('b-live').classList.toggle('active', ui.crayon);
+  showPill(ui.crayon ? '🖍  Live 3D: each drawing turns 3D when you finish it' : '✎  Doodle in 2D, then press ✦ Spatialize', 0);
+}
+
+// ✦ Spatialize: every 2D doodle-creature morphs into a 3D model in the scene
+function spatialize() {
+  finishAll();
+  const list = [...creatures];
+  if (!list.length) { showPill('Draw something first, then ✦ Spatialize', 0); return; }
+  for (const c of list) {
+    // rebuild the doodle's points where the creature is right now
+    const strokes = c.local.map((st) => { const out = st.map((l) => ({ x: c.pos.x + l.x * c.size, y: c.pos.y + l.y * c.size, z: c.pos.z + l.z * c.size })); out.ci = c.ci; return out; });
+    const o = makeObject(strokes, [], CRAYONS[c.ci % 5], c.guesses);
+    remove(c);
+    if (o) { o.gi = c.gi; setGuess(o, c.gi); chips.push({ o, t: performance.now() }); }
+  }
+  birth('star');
+  showPill(`✦  Spatialized ${list.length} drawing${list.length > 1 ? 's' : ''} into 3D`, 0);
+}
+function toggleSound() {
+  sound.on = !sound.on;
+  unlockSound();
+  $('b-sound').classList.toggle('off', !sound.on);
+  showPill(sound.on ? '🔊  Sound on' : '🔇  Sound off', 0);
 }
 $('b-sight').onclick = toggleSight;
-$('b-paper').onclick = togglePaper;
+// the gesture hints fold away: click the little tab to open / close them
+$('lg-tab').onclick = () => document.body.classList.toggle('legend-open');
 $('b-play').onclick = togglePause;
 $('b-erase').onclick = toggleErase;
 $('b-finish').onclick = finishAll;
 $('b-undo').onclick = undo;
 $('b-clear').onclick = clear;
+$('b-live').onclick = toggleCrayon;
+$('b-spatial').onclick = spatialize;
+$('b-sound').onclick = toggleSound;
+addEventListener('pointerdown', () => unlockSound(), { once: true });
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === ' ') { e.preventDefault(); togglePause(); }
   if (k === 'g') setMode(penMode === 'pinch' ? 'gesture' : 'pinch');
   if (k === '3') toggleCrayon();
+  if (k === 's') spatialize();
+  if (k === 'm') toggleSound();
   if (k === 'enter') finishAll();
   if (k === 'v') toggleSight();
-  if (k === 'p') togglePaper();
   if (k === 'e') toggleErase();
   if (k === 'd') ui.parallax = !ui.parallax;
   if (k === 'z') undo();
@@ -229,6 +276,7 @@ function setMode(m) {
 $('go').onclick = async () => {
   const goBtn = $('go'), status = $('status');
   goBtn.disabled = true;
+  unlockSound();
   try {
     status.textContent = 'asking for the camera…';
     video.srcObject = await navigator.mediaDevices.getUserMedia({
@@ -246,7 +294,11 @@ $('go').onclick = async () => {
   $('start').classList.add('gone');
   showUI();
 };
-function showUI() { document.body.classList.add('running'); }
+// the gesture hints show for a few seconds, then fold away (click ✋ to open)
+function showUI() {
+  document.body.classList.add('running', 'legend-open');
+  setTimeout(() => document.body.classList.remove('legend-open'), 8000);
+}
 setFavourites(FAVOURITES);
 loadRecognizer().catch((e) => console.warn('recognizer', e));
 
@@ -292,6 +344,12 @@ function loop(now) {
   if (!ui.paused) {
     updateCreatures(dt, { W, H, people: sense.people, hands });
     tickBoil(now);
+  }
+
+  // sounds now and then from living things (each has its own timer)
+  if (!ui.paused) for (const it of [...creatures, ...objects]) {
+    it.nextSound ??= now + 4000 + Math.random() * 8000;
+    if (now > it.nextSound) it.nextSound = now + (ambient(it.label) ? 7000 + Math.random() * 9000 : 1500);
   }
 
   // 4. PAINT
@@ -362,8 +420,32 @@ function loop(now) {
     g.setLineDash([]);
   }
 
+  // the bin: appears while a 3D object is being carried; drop it there to delete
+  const carrying = objects.some((o) => o.grabbedBy);
+  binK += ((carrying ? 1 : 0) - binK) * Math.min(1, dt * 8);
+  if (binK > 0.02) drawBin();
+
+  // each person's number, small, above their head, in their colour
+  for (const p of sense.people) {
+    const a = p.anchors;
+    if (!a) continue;
+    const col = colOf(penOf(p.id));
+    g.globalAlpha = 0.85; g.fillStyle = col;
+    g.beginPath(); g.arc(a.head.x, a.head.y - 18, 10, 0, 7); g.fill();
+    g.globalAlpha = 1; g.fillStyle = '#111'; g.font = '600 11px Inter, system-ui, sans-serif'; g.textAlign = 'center';
+    g.fillText(String(p.num ?? p.slot + 1), a.head.x, a.head.y - 14);
+  }
+
   drawChips(now);
-  if (ui.sight) drawSight(g, { sense, creatures, pendingBoxes });
+  if (ui.sight) {
+    drawSight(g, { sense, creatures, pendingBoxes });
+    for (const o of objects) if (o.box) {
+      const b = o.box;
+      g.globalAlpha = 0.5; g.strokeStyle = o.col; g.setLineDash([3, 4]); g.lineWidth = 1;
+      g.strokeRect(b.x0 - 8, b.y0 - 8, b.x1 - b.x0 + 16, b.y1 - b.y0 + 16); g.setLineDash([]); g.globalAlpha = 1;
+      drawTag(`${o.label.replace(/_/g, ' ')} ${pct(o.p)} · ${o.known ? '3D model' : 'your lines in 3D'} · ${o.move}`, (b.x0 + b.x1) / 2, b.y0 - 20, o.col);
+    }
+  }
   updatePanel(now, { sense, lastGuess, show: ui.sight });
 }
 
@@ -382,7 +464,8 @@ function pinchPen(hands, now) {
   comeAlive(now);
 
   // 1. palettes: an open hand (not pinching) held still for a moment
-  palettes = ui.crayon && hands.length > 1
+  // (only when one person is drawing: with several people, colours stay fixed)
+  palettes = ui.crayon && hands.length > 1 && sense.people.length <= 1
     ? hands.filter((h) => !h.pinch && h.shape === 'open' && h.gap > 0.7 && h.held > 0.5 && h.pts?.length) : [];
   for (const pal of palettes) {
     for (const h of hands) {
@@ -425,7 +508,7 @@ function pinchPen(hands, now) {
     st.was = h.pinch;
     if (!h.pinch) {
       strokeEnd(pen, h.id);
-      if (st.grab) { st.grab.grabbedBy = null; st.grab = null; }
+      if (st.grab) { if (inBin(b.x, b.y)) removeObject(st.grab); else drop(st.grab); st.grab = null; }
       st.ribbon = false;
       // ✌️ held a moment rubs out (not while pinching)
       if (h.shape === 'peace' && h.held > 0.25) eraseAt(h.cursor.x, h.cursor.y);
@@ -476,7 +559,7 @@ function pinchPen(hands, now) {
     st.last = { x: c.x, y: c.y, t: now };
   }
   for (const id in brush) if (!hands.some((h) => String(h.id) === id)) delete brush[id];
-  for (const id in hs) if (!hands.some((h) => String(h.id) === id)) { if (hs[id].grab) hs[id].grab.grabbedBy = null; delete hs[id]; }
+  for (const id in hs) if (!hands.some((h) => String(h.id) === id)) { if (hs[id].grab) drop(hs[id].grab); delete hs[id]; }
 }
 
 // nothing drawn for a moment after letting go → it comes alive
@@ -585,15 +668,39 @@ function drawTag(text, x, y, col) {
 }
 
 // name chips that fade after a drawing comes alive (when Sight is off)
+// ── the bin ──────────────────────────────────────────────────────────────────
+let binK = 0;
+const bin = () => ({ x: W - 70, y: 90, r: 36 });
+function inBin(x, y) { const b = bin(); return binK > 0.5 && Math.hypot(x - b.x, y - b.y) < b.r + 14; }
+function drawBin() {
+  const b = bin(), hot = hands().some((h) => h.tip && Math.hypot(h.tip.x - b.x, h.tip.y - b.y) < b.r + 14) || (mouse && Math.hypot(mouse.x - b.x, mouse.y - b.y) < b.r + 14);
+  g.globalAlpha = binK * (hot ? 0.95 : 0.6);
+  g.strokeStyle = hot ? '#ff6b5e' : '#fff'; g.lineWidth = 1.5;
+  g.beginPath(); g.arc(b.x, b.y, b.r * (hot ? 1.12 : 1), 0, 7); g.stroke();
+  // a little bin icon
+  g.beginPath(); g.moveTo(b.x - 11, b.y - 8); g.lineTo(b.x + 11, b.y - 8);
+  g.moveTo(b.x - 4, b.y - 11); g.lineTo(b.x + 4, b.y - 11);
+  g.moveTo(b.x - 8, b.y - 8); g.lineTo(b.x - 6, b.y + 11); g.lineTo(b.x + 6, b.y + 11); g.lineTo(b.x + 8, b.y - 8);
+  g.stroke();
+  g.globalAlpha = 1;
+}
+const hands = () => sense.hands;
+
+// a percentage, like 0.623 → "62%"
+const pct = (p) => Math.round((p || 0) * 100) + '%';
+
 function drawChips(now) {
   for (let i = chips.length - 1; i >= 0; i--) {
     const { c, o, t } = chips[i];
     const age = (now - t) / 1000;
-    if (o) {   // a 3D object's name, floating above it
-      if (age > 2.6 || !objects.includes(o)) { chips.splice(i, 1); continue; }
+    if (o) {   // a 3D object's name and how sure the AI is, floating above it
+      if (age > 4 || !objects.includes(o)) { chips.splice(i, 1); continue; }
       if (ui.sight || !o.box) continue;
-      g.globalAlpha = Math.min(1, age * 4) * Math.min(1, (2.6 - age) * 2);
-      drawTag(o.label.replace(/_/g, ' '), (o.box.x0 + o.box.x1) / 2, o.box.y0 - 16 - age * 6, o.col);
+      g.globalAlpha = Math.min(1, age * 4) * Math.min(1, (4 - age) * 2);
+      const x = (o.box.x0 + o.box.x1) / 2, y = Math.max(24, o.box.y0 - 30);
+      drawTag(`${o.label.replace(/_/g, ' ')}  ${pct(o.p)}`, x, y, o.col);
+      const rest = o.guesses.filter((_, k) => k !== o.gi).slice(0, 2).map((q) => `${q.label.replace(/_/g, ' ')} ${pct(q.p)}`).join(' · ');
+      if (rest) { g.globalAlpha *= 0.75; drawTag('or ' + rest, x, y + 21, o.col); }
       g.globalAlpha = 1;
       continue;
     }
@@ -608,4 +715,4 @@ function drawChips(now) {
 requestAnimationFrame(loop);
 
 // handy for experimenting in the browser console: window.thinAir
-window.thinAir = { sense, creatures, view, spawn, classify, pens, finishAll, setMode, objects, toggleCrayon };
+window.thinAir = { sense, creatures, view, spawn, classify, pens, finishAll, setMode, objects, toggleCrayon, setGuess };

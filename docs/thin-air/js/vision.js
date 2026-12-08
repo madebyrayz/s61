@@ -59,6 +59,9 @@ export async function loadVision(videoEl, onStep = () => {}) {
   onStep('loading body model');
   poseNet = await make(PoseLandmarker, 'models/pose_landmarker_lite.task', {
     numPoses: MAX_PEOPLE,
+    minPoseDetectionConfidence: 0.6,   // stricter = no "ghost" people
+    minPosePresenceConfidence: 0.6,
+    minTrackingConfidence: 0.6,
   });
   sense.ready = true;
 }
@@ -158,6 +161,43 @@ function match(tracks, items, posOf, maxDist) {
   return pairs;
 }
 
+// ── remembering people: a light "who is this?" ───────────────────────────────
+// Real face recognition needs a heavy model. For a room of a few people a
+// much lighter trick works well: remember each person's LOOK, i.e. the
+// average colour of their top (between the shoulders and a bit below) and of
+// their hair (just above the eyes). When someone leaves and comes back, or
+// the body tracker loses them for a moment, we compare their look with the
+// people we remember and give them back the SAME id, number and colour.
+const lookCanvas = document.createElement('canvas');
+lookCanvas.width = 96; lookCanvas.height = 54;
+const lookCtx = lookCanvas.getContext('2d', { willReadFrequently: true });
+let lookFrame = -1;
+const remembered = [];    // people who left: [{ id, slot, look, lostAt }]
+
+// average colour of a box (in 0..1 camera coordinates) → [r, g, b] 0..1
+function avgColour(x0, y0, x1, y1) {
+  const W = lookCanvas.width, H = lookCanvas.height;
+  const ax = Math.max(0, Math.floor(Math.min(x0, x1) * W)), bx = Math.min(W, Math.ceil(Math.max(x0, x1) * W));
+  const ay = Math.max(0, Math.floor(Math.min(y0, y1) * H)), by = Math.min(H, Math.ceil(Math.max(y0, y1) * H));
+  if (bx - ax < 1 || by - ay < 1) return null;
+  const d = lookCtx.getImageData(ax, ay, bx - ax, by - ay).data;
+  let r = 0, g = 0, b = 0, n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+  return [r / n / 255, g / n / 255, b / n / 255];
+}
+// lm = raw landmarks (0..1, not mirrored) → the person's "look", or null
+function lookOf(lm) {
+  if (lookFrame !== frame) { lookCtx.drawImage(video, 0, 0, lookCanvas.width, lookCanvas.height); lookFrame = frame; }
+  const ok = (i) => (lm[i].visibility ?? 1) > 0.5;
+  if (!ok(11) || !ok(12) || !ok(0)) return null;
+  const sw = Math.abs(lm[11].x - lm[12].x);
+  const top = avgColour(lm[11].x, lm[11].y + sw * 0.1, lm[12].x, lm[11].y + sw * 0.6);
+  const eyeY = (lm[2].y + lm[5].y) / 2, ew = Math.abs(lm[2].x - lm[5].x);
+  const hair = avgColour(lm[0].x - ew * 0.8, eyeY - ew * 1.6, lm[0].x + ew * 0.8, eyeY - ew * 0.9);
+  return top && hair ? [...top, ...hair] : null;
+}
+const lookDist = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+
 // ── the per-frame update ─────────────────────────────────────────────────────
 let lastVideoTime = -1, lastRun = 0, frame = 0, fpsT = 0, fpsN = 0;
 
@@ -176,22 +216,50 @@ export function updateVision(now) {
   // BODIES: every second frame (they move slowly; this halves the cost)
   if (frame % 2 === 0) {
     const p = poseNet.detectForVideo(video, now);
-    const bodies = (p.landmarks || []).map((lm) => lm.map(map));
+    const raw = p.landmarks || [];
+    const bodies = raw.map((lm) => lm.map(map));
+    bodies.forEach((b, i) => (b.raw = raw[i]));
+    const now2 = performance.now();
     for (const [pts, t] of match(personTracks, bodies, (b) => b[0], W * 0.25)) {
       let track = t;
       if (!track) {
-        // give the newcomer the lowest free colour slot
-        const taken = new Set(personTracks.map((q) => q.slot));
-        let slot = 0; while (taken.has(slot)) slot++;
-        track = { id: nextPersonId++, slot, smooth: pts.map((q) => ({ ...q })) };
+        // a newcomer: is it someone we remember? (same look, seen recently)
+        const look = lookOf(pts.raw);
+        let best = null, bd = 0.2;
+        for (const m of remembered) {
+          if (personTracks.some((q) => q.id === m.id) || now2 - m.lostAt > 120000) continue;
+          const d = look ? lookDist(look, m.look) : (remembered.length === 1 && now2 - m.lostAt < 3000 ? 0.1 : 1);
+          if (d < bd) { bd = d; best = m; }
+        }
+        if (best) {
+          remembered.splice(remembered.indexOf(best), 1);
+          track = { id: best.id, slot: best.slot, look: best.look, smooth: pts.map((q) => ({ ...q })) };
+        } else {
+          // someone new: the lowest colour slot nobody here (or remembered) uses
+          const taken = new Set([...personTracks, ...remembered].map((q) => q.slot));
+          let slot = 0; while (taken.has(slot)) slot++;
+          track = { id: nextPersonId++, slot, look, smooth: pts.map((q) => ({ ...q })) };
+        }
         personTracks.push(track);
+      }
+      // keep the look up to date (slowly), so lighting changes don't fool it
+      if (frame % 30 === 0) {
+        const look = lookOf(pts.raw);
+        if (look) track.look = track.look ? track.look.map((v, i) => v + (look[i] - v) * 0.2) : look;
       }
       track.missing = 0; track.seen = frame;
       pts.forEach((q, i) => { const s = track.smooth[i]; s.x += (q.x - s.x) * 0.5; s.y += (q.y - s.y) * 0.5; s.v = q.v; });
       track.pos = track.smooth[0];
     }
-    personTracks = personTracks.filter((t) => t.seen === frame || ++t.missing < 8);
-    sense.people = personTracks.map((t) => ({ id: t.id, slot: t.slot, pts: t.smooth, anchors: anchorsOf(t.smooth) }));
+    personTracks = personTracks.filter((t) => {
+      if (t.seen === frame || ++t.missing < 12) return true;
+      // gone: remember them for later
+      if (t.look) remembered.push({ id: t.id, slot: t.slot, look: t.look, lostAt: now2 });
+      else remembered.push({ id: t.id, slot: t.slot, look: [9, 9, 9, 9, 9, 9], lostAt: now2 });
+      if (remembered.length > 8) remembered.shift();
+      return false;
+    });
+    sense.people = personTracks.map((t) => ({ id: t.id, slot: t.slot, num: t.slot + 1, pts: t.smooth, anchors: anchorsOf(t.smooth) }));
   }
 
   // HANDS: every frame (they drive the pens, so they must be responsive)
@@ -250,10 +318,22 @@ function readHand(t, { pts, world }, dt) {
   const pinchPt = { x: t.px.filter(mid.x, dt), y: t.py.filter(mid.y, dt) };
 
   return {
-    id: t.id, person: ownerOf(pts[0]), pts, palm, cursor, z: t.depth,
+    id: t.id, person: stickyOwner(t, pts[0]), pts, palm, cursor, z: t.depth,
     shape: t.shape, raw, held: t.held, centre: pts[9],
     pinch: t.pinch, gap, pinchPt,
   };
+}
+
+// A hand keeps its owner. It only switches when another person's wrist has
+// been clearly closer for half a second, or its owner is gone. This stops one
+// person's drawing turning into several colours when the body tracker wobbles.
+function stickyOwner(t, wrist) {
+  const now = ownerOf(wrist);
+  const ownerHere = t.owner && sense.people.some((p) => p.id === t.owner);
+  if (!t.owner || (!ownerHere && now)) { t.owner = now || t.owner || 0; t.switchN = 0; return t.owner; }
+  if (now && now !== t.owner) { if (++t.switchN > 15) { t.owner = now; t.switchN = 0; } }
+  else t.switchN = 0;
+  return t.owner;
 }
 
 // Which person does this hand belong to? The one whose wrist (pose points 15,

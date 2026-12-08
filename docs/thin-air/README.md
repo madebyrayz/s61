@@ -26,18 +26,18 @@ Live version (once merged): <https://madebyrayz.github.io/s61/thin-air/>
 
 How the pinch stays steady: it is measured in real 3D and divided by the size of your hand (so it works near or far, at any angle); it has two thresholds (closer than 0.33 hand-sizes = down, wider than 0.48 = up), so it can't flicker; and the pen tip hangs on a short invisible string behind your fingers ("lazy brush"), so trembles don't wobble the line.
 
-**3D crayon mode (the default; key 3 switches to the flat 2D mode).** Inspired by the Vision Pro app Crayon3D and *Harold and the Purple Crayon*, but with only a webcam:
+**Doodle → 3D (Harold and the Purple Crayon).** Two ways, switched with the **Live 3D** button (key 3):
 
-| Hand | What happens |
-|---|---|
-| 🤏 Pinch and move | a thick 3D crayon tube. Hand nearer the camera = the line comes towards you |
-| 🤲 Pinch with **both** hands and pull | a ribbon of rods from hand to hand (two-handed drawing) |
-| 🖐 Hold one hand open (with another hand in view) | a colour dot appears on each fingertip; touch one with your other index fingertip to pick that crayon |
-| 🤏 Pinch **on** a finished drawing | grab it and move it (the mouse can drag it too) |
-| Stop for ~2 s | the AI names the drawing and it comes alive in 3D: birds fly in figure-eights, fish swim, cars drive across, stars spin, trees sway, animals trot, balls bounce, anything else floats and turns so you can see its depth |
-| Sweep a hand fast past a drawing | it jumps, startled |
+- **Spatialize (default):** doodle in 2D; each doodle is named and comes alive as a flat line creature. Press **✦ Spatialize** (key S) and every doodle *morphs* into a 3D model of what the AI recognised, drawn in crayon tubes (`js/models3d.js` has ~145 recipes: chair, table, house, tree, flower, car, bus, bicycle, boat, plane, fish, bird, butterfly, cat, dog, elephant, snowman, star, sun, moon, cloud, cup, umbrella, guitar…). Things the AI doesn't have a model for become your own lines made thick in 3D.
+- **Live 3D:** lines are 3D crayon tubes while you draw, and each drawing morphs as soon as you finish.
 
-Built with three.js (in `lib/`, MIT licence); see `js/world3d.js`.
+The AI then places each object in the scene: houses, trees, furniture, cars and animals stand on the floor; suns, clouds, birds and planes float up to the sky; fish and boats sit low. Then it animates them: wings flap, wheels and blades spin, cars drive, fish swim, trees sway. In 3D you can also pinch with both hands for a ribbon, hold one hand open for a colour palette (one person only), and pinch a 3D object to carry it; drop it on the 🗑 bin to delete it. Click an object to try the AI's next guess.
+
+When something comes alive its name and the AI's confidence float above it ("house 53% · or hexagon 17% · barn 14%"). **Overlay** (V) shows this for everything, plus each person's number.
+
+**Sound (🔊 / M).** Every recognised thing gets a voice, synthesised live with the Web Audio API (no sound files, no model): birds chirp, bees buzz, dragons roar, cars honk and rumble, fish blub, trees rustle, stars sparkle.
+
+**Who drew what.** Each person gets a number (1, 2, 3) and a crayon colour. The app remembers each person's look (the colours of their top and hair), so if the body tracker loses you for a moment, you come back with the same number and colour. A hand stays with its owner unless another person's wrist is clearly closer for half a second.
 
 **Gesture pen (G key).** The older way: ✊ fist toggles the pen (pen off = comes alive), ☝️ point draws, ✌️ erases.
 
@@ -49,8 +49,7 @@ Several people can draw at once: each person is tracked and gets their own ink c
 | **E** / eraser button | mouse eraser |
 | **Space** / ❙❙ | pause / play all animation |
 | **G** | switch between pinch pen and gesture pen |
-| **V** / Sight | what the AI sees: hand skeletons + gesture, body points, landing spots, each drawing's name, confidence and intention, the recognizer's 28×28 input and top guesses |
-| **P** / Paper | dark ink on a faded camera (Runway-style look) |
+| **V** / Overlay | what the AI sees: hand skeletons + gesture, body points, landing spots, each drawing's name, confidence and intention, the recognizer's 28×28 input and top guesses |
 | **D** | depth parallax (drawings shift as you move your head), off by default |
 | Click a drawing, then **Delete** | delete it (click again to cycle the AI's other guesses) |
 | **Z** / **C** / **H** | undo / clear / hide the interface |

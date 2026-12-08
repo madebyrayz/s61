@@ -41,11 +41,11 @@ export const style = {
 // One ink colour per person (slot 0 = first person, 1 = second…).
 // Each has a version for the camera (light) and for paper mode (dark).
 const INKS = [
-  { light: '#ffffff', dark: '#141414' },   // white / black
-  { light: '#ff9b8a', dark: '#d2442f' },   // coral
-  { light: '#8fd8ff', dark: '#1f7fbf' },   // sky
-  { light: '#ffd27a', dark: '#b88400' },   // amber
-  { light: '#c4b2ff', dark: '#6a4fd0' },   // lavender
+  { light: '#ffd23f', dark: '#b88400' },   // yellow
+  { light: '#ff5a4e', dark: '#d2442f' },   // red
+  { light: '#4aa8ff', dark: '#1f7fbf' },   // blue
+  { light: '#5fd17a', dark: '#2f8f4a' },   // green
+  { light: '#b07bff', dark: '#6a4fd0' },   // purple
 ];
 export const inkColour = (ci = 0) => INKS[ci % INKS.length][style.dark ? 'dark' : 'light'];
 
