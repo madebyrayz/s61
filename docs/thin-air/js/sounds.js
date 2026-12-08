@@ -143,3 +143,129 @@ export function ambient(label) {
   play(v[1]);
   return true;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The living soundscape (3D mode)
+//
+// 1. Every object that MOVES has a continuous voice that follows its motion:
+//    a flying saucer's whoosh rises and gets louder as it speeds up, a car's
+//    engine pitch follows its speed, a crab's feet tick faster when it
+//    scuttles, a tree's leaves hiss in the breeze. Each voice is panned left /
+//    right to where the object is, and quieter when it is far away.
+// 2. Story beats make one-off sounds: a bump thuds, a lid creaks open and
+//    clunks shut, a toilet flushes when something dives in, a drill whirrs,
+//    a hop boings, a celebration sparkles.
+// Everything is still synthesised: no sound files.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// what kind of motion voice each thing has
+const LOOP = {};
+const loopSet = (labels, kind) => labels.split(' ').forEach((l) => (LOOP[l] = kind));
+loopSet('airplane flying_saucer rocket helicopter hot_air_balloon parachute dragon angel bird duck parrot owl swan flamingo bat butterfly', 'air');
+loopSet('bee mosquito', 'buzz');
+loopSet('car truck van pickup_truck police_car ambulance firetruck school_bus bus tractor bulldozer motorbike train bicycle skateboard', 'engine');
+loopSet('crab lobster spider ant scorpion cat dog horse cow pig sheep lion tiger bear elephant giraffe zebra camel monkey panda mouse rabbit squirrel hedgehog raccoon penguin kangaroo frog snail snake', 'steps');
+loopSet('fish whale shark dolphin octopus sea_turtle mermaid submarine sailboat speedboat canoe cruise_ship', 'water');
+loopSet('tree palm_tree bush flower house_plant grass leaf cactus broccoli mushroom', 'leaves');
+loopSet('ceiling_fan fan windmill drill saw', 'motor');
+
+const voices = new Map();     // object → { kind, nodes…, last: {x,y}, step }
+
+function makeLoop(kind) {
+  const out = ac.createGain(); out.gain.value = 0;
+  const pan = ac.createStereoPanner ? ac.createStereoPanner() : null;
+  if (pan) { out.connect(pan); pan.connect(master); } else out.connect(master);
+  const v = { kind, out, pan, step: 0 };
+  if (kind === 'air' || kind === 'leaves' || kind === 'water') {
+    const s = ac.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
+    const f = ac.createBiquadFilter();
+    f.type = kind === 'leaves' ? 'highpass' : 'bandpass';
+    f.frequency.value = kind === 'air' ? 500 : kind === 'leaves' ? 3500 : 350; f.Q.value = kind === 'air' ? 1.2 : 0.7;
+    s.connect(f); f.connect(out); s.start(); v.src = s; v.f = f;
+  } else if (kind === 'engine' || kind === 'buzz' || kind === 'motor') {
+    const o = ac.createOscillator(); o.type = 'sawtooth';
+    o.frequency.value = kind === 'engine' ? 48 : kind === 'buzz' ? 210 : 140;
+    const lfo = ac.createOscillator(), lg = ac.createGain();
+    lfo.frequency.value = kind === 'buzz' ? 28 : 14; lg.gain.value = kind === 'buzz' ? 12 : 5;
+    lfo.connect(lg); lg.connect(o.frequency);
+    const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = kind === 'engine' ? 300 : 1200;
+    o.connect(f); f.connect(out); o.start(); lfo.start(); v.src = o; v.lfo = lfo; v.f = f; v.osc = o;
+  }
+  return v;
+}
+function stopLoop(v) {
+  try { v.out.gain.setTargetAtTime(0, now(), 0.1); setTimeout(() => { v.src?.stop(); v.lfo?.stop(); v.out.disconnect(); }, 600); } catch { /* already gone */ }
+}
+
+// called every frame with the 3D objects; W = screen width (for panning)
+export function soundscape(objs, W, dt) {
+  if (!ac || ac.state !== 'running' || !sound.on || dt <= 0) {
+    for (const v of voices.values()) v.out.gain.setTargetAtTime(0, ac ? now() : 0, 0.2);
+    return;
+  }
+  // only the 6 nearest moving things get a voice (keeps it light and clear)
+  const live = objs.filter((o) => LOOP[o.label] && o.holder).sort((a, b) => b.holder.position.z - a.holder.position.z).slice(0, 6);
+  for (const [o, v] of voices) if (!live.includes(o)) { stopLoop(v); voices.delete(o); }
+  const t = now();
+  for (const o of live) {
+    let v = voices.get(o);
+    if (!v) { v = makeLoop(LOOP[o.label]); voices.set(o, v); }
+    const p = o.holder.position;
+    const sp = v.last ? Math.hypot(p.x - v.last.x, p.y - v.last.y, p.z - v.last.z) / dt : 0;   // px per second
+    v.last = { x: p.x, y: p.y, z: p.z };
+    v.speed = (v.speed || 0) + (sp - (v.speed || 0)) * Math.min(1, dt * 4);
+    const near = Math.max(0.15, Math.min(1, 1 + p.z / 1200));        // quieter far back
+    const fast = Math.min(1, v.speed / 260);
+    if (v.pan) v.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, p.x / (W / 2))), t, 0.1);
+    let g = 0;
+    switch (v.kind) {
+      case 'air': g = 0.02 + fast * 0.16; v.f.frequency.setTargetAtTime(350 + v.speed * 4, t, 0.1); break;
+      case 'engine': g = 0.03 + fast * 0.06; v.osc.frequency.setTargetAtTime(42 + v.speed * 0.25, t, 0.1); break;
+      case 'buzz': g = 0.03 + fast * 0.04; break;
+      case 'motor': g = (o.spinBoost || 1) > 1 ? 0.08 : 0.0; v.osc.frequency.setTargetAtTime((o.spinBoost || 1) > 1 ? 420 : 140, t, 0.05); break;
+      case 'leaves': g = 0.012; break;
+      case 'water': g = 0.02 + fast * 0.05; if (Math.random() < dt * (0.3 + fast * 2)) V.bubbles(t + 0.01); break;
+      case 'steps': {   // little feet: a tick per step, faster when it hurries
+        v.step += dt * (1 + v.speed / 40);
+        if (v.speed > 6 && v.step > 1) { v.step = 0; const b = ac.createBufferSource(); b.buffer = noiseBuf; const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = o.label === 'crab' || o.label === 'spider' || o.label === 'ant' ? 4200 : 900; f.Q.value = 3; const e = ac.createGain(); e.gain.setValueAtTime(0.25 * near, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.05); b.connect(f); f.connect(e); e.connect(v.out); b.start(t); b.stop(t + 0.06); }
+        g = 1; break;   // (the ticks carry their own volume)
+      }
+    }
+    v.out.gain.setTargetAtTime(g * near, t, 0.15);
+  }
+}
+
+// one-off sounds for the story's beats
+const EXTRA = {
+  flush(t) { noise(t, 1.6, 900, 0.6, 'lowpass', 0.4, 180); for (let i = 0; i < 6; i++) tone(t + 0.3 + i * 0.12, 0.1, r(200, 320), r(500, 800), 'sine', 0.06); },
+  creak(t) { wobble(t, 0.5, 260, 9, 40, 'sawtooth', 0.04); },
+  clunk(t) { tone(t, 0.12, 140, 70, 'sine', 0.3); noise(t, 0.06, 700, 2, 'bandpass', 0.15); },
+  thud(t) { tone(t, 0.18, 120, 50, 'sine', 0.35); noise(t, 0.08, 400, 1, 'lowpass', 0.25); },
+  whirr(t) { wobble(t, 2.2, 520, 40, 25, 'sawtooth', 0.05); },
+  rattle(t) { for (let i = 0; i < 10; i++) noise(t + i * 0.06, 0.03, r(1500, 3000), 4, 'bandpass', 0.12); },
+  dive(t) { noise(t, 0.9, 1800, 1, 'bandpass', 0.2, 300); },
+  snore(t) { noise(t, 1.2, 300, 2, 'bandpass', 0.12, 180); },
+  grow(t) { tone(t, 0.5, 220, 660, 'triangle', 0.08); },
+  shrink(t) { tone(t, 0.5, 660, 220, 'triangle', 0.08); },
+};
+export function actSound(action, label, targetLabel) {
+  if (!sound.on || !ac || ac.state !== 'running') return;
+  const t = now() + 0.02, has = (l) => label === l || targetLabel === l;
+  const play1 = (n) => (EXTRA[n] || V[n])?.(t);
+  switch (action) {
+    case 'enter': play1('dive'); if (has('toilet') || has('bathtub')) setTimeout(() => EXTRA.flush(now()), 900); else setTimeout(() => V.splash(now()), 900); break;
+    case 'open': play1('creak'); break;
+    case 'close': play1('clunk'); break;
+    case 'bump': setTimeout(() => EXTRA.thud(now()), 650); break;
+    case 'spin': play1(LOOP[label] === 'engine' ? 'engine' : 'whirr'); break;
+    case 'shake': play1(label === 'toilet' ? 'flush' : 'rattle'); break;
+    case 'hop': play1('boing'); break;
+    case 'celebrate': play1('sparkle'); break;
+    case 'sleep': play1('snore'); break;
+    case 'grow': case 'shrink': play1(action); break;
+    case 'approach': case 'chase': case 'flee': case 'circle': case 'hover_over': {
+      const own = VOICE[label]; if (own && Math.random() < 0.6) play1(own[1]); break;   // it calls out as it goes
+    }
+    case 'nod': default: break;
+  }
+}

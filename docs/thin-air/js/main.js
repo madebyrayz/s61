@@ -29,7 +29,7 @@ import { loadRefiner } from './refine.js';
 import { view, project, unproject, drawLine, style, tickBoil, inkColour } from './ink.js';
 import { creatures, spawn, setLabel, refineCreature, updateCreatures, drawCreatures, removeLast, clearAll, remove, creatureAt, tickDying, eraseCreatures, FAVOURITES } from './creatures.js';
 import { drawSight, updatePanel } from './sight.js';
-import { sound, unlockSound, birth, ambient } from './sounds.js';
+import { sound, unlockSound, birth, ambient, soundscape } from './sounds.js';
 import { composeStory, setMood } from './story.js';
 import { initVoice, toggleVoice, voiceSupported } from './voice.js';
 import { initWorld, resizeWorld, syncLive, makeObject, updateWorld, objects, objectAt, removeObject, clearWorld, setGuess, CRAYONS, ai, spawnModel, placeAt, worldSize, act } from './world3d.js';
@@ -507,6 +507,7 @@ function loop(now) {
     syncLive(items, ribs);
   }
   if (ui.crayon) updateWorld(dt, ui.paused);   // the 3D world sleeps in 2D mode
+  else soundscape([], W, dt);                  // (and so do its sounds)
 
   // unfinished drawings: breathing gently until the pen goes off
   const pendingBoxes = [];

@@ -20,6 +20,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import * as THREE from '../lib/three.module.min.js';
+import { actSound, soundscape } from './sounds.js';
 import { view } from './ink.js';
 import { solidModel, buildSpec, pebble, hasRecipe } from './solids.js';
 
@@ -436,8 +437,12 @@ export function setLight(sky = 0xffffff, ground = 0x50586a, sun = 0xffffff, k = 
 // The story makes an object DO something for a few seconds:
 //   act(saucer, 'enter', toilet), act(toilet, 'open'), act(drill, 'spin')…
 export function act(o, action, target = null, dur = 3) {
-  if (action === 'open' || action === 'close') { o.lidOpen = action === 'open'; if (!o.model?.parts.some((p) => p.kind === 'hinge')) action = 'nod'; }
+  if (action === 'open' || action === 'close') {
+    o.lidOpen = action === 'open';
+    clearTimeout(o.lidTimer);                 // an open lid shuts by itself after a while
+    if (o.lidOpen) o.lidTimer = setTimeout(() => { o.lidOpen = false; actSound('close', o.label); }, 7000); if (!o.model?.parts.some((p) => p.kind === 'hinge')) action = 'nod'; }
   o.act = { action, target, t: 0, dur };
+  actSound(action, o.label, target?.label);
 }
 
 // Dropped after being carried: settle back into the scene
@@ -461,6 +466,7 @@ export function updateWorld(dt, paused) {
     o.box = b;
   }
   if (!paused) separate(dt);
+  soundscape(paused ? [] : objects, W, dt);   // every moving thing's voice follows its motion
   // the floor only shows once there is a 3D scene to stand on it
   if (floor) floor.material.opacity += ((objects.length ? 0.07 : 0) - floor.material.opacity) * Math.min(1, dt * 3);
   renderer.render(scene, camera);
