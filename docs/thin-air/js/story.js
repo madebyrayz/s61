@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // story.js — the AI as a little set designer.
 //
-// When you press ✦ Spatialize, it looks at EVERYTHING that was drawn together
+// In 3D mode, after every new drawing (or on S), it looks at EVERYTHING drawn together
 // and asks: "what story could this be?" A butterfly, grass, a tree and a chair
 // become "a sunny afternoon in the garden". Then it:
 //   1. arranges the objects to tell that story (the chair under the tree, the
@@ -135,10 +135,9 @@ export function setMood(id) {
 
 // ── compose ──────────────────────────────────────────────────────────────────
 // Returns { title, caption, mood, labels } after arranging the scene.
+let lastStory = '';
 export function composeStory() {
   const { W, H } = worldSize();
-  // forget what the last story added, then look at what people drew
-  for (const o of [...objects]) if (o.added) { const i = objects.indexOf(o); if (i >= 0) { objects.splice(i, 1); o.holder.parent?.remove(o.holder); } }
   const drawn = objects.filter((o) => !o.added);
   if (!drawn.length) return null;
 
@@ -157,8 +156,21 @@ export function composeStory() {
   g.all = drawn;
   g.others = drawn.filter((o) => !(tagsOf[o.label] || []).includes('night'));
 
+  // The scene keeps evolving with every new drawing. If the story changed, what
+  // the old story added (its sun, its stars…) goes away; if it's the same
+  // story, those stay where they are instead of popping in again.
+  const same = story.id === lastStory && objects.some((o) => o.added);
+  if (!same) for (const o of [...objects]) if (o.added) { const i = objects.indexOf(o); if (i >= 0) { objects.splice(i, 1); o.holder.parent?.remove(o.holder); } }
+  lastStory = story.id;
+
   // 1. arrange: focal in the middle and a bit back, others around it
-  g.focal.grow = Math.max(1, 180 / Math.max(60, g.focal.size));   // the hero of the story is big
+  // one scale for the whole scene: however big or small each doodle was drawn,
+  // things end up a similar, comfortable size (the hero a bit bigger), times
+  // whatever you asked for by voice ("make the cat bigger")
+  const tall = (o) => Math.max(40, o.model ? o.model.half * 2 : 0, o.size * 1.2);   // its size on screen now (px)
+  const fit = (o, px) => Math.min(1.6, Math.max(0.3, px / tall(o))) * (o.userGrow || 1);
+  for (const o of drawn) o.grow = fit(o, Math.min(W, H) * 0.24);
+  g.focal.grow = fit(g.focal, Math.min(W, H) * 0.4);   // the hero of the story
   placeAt(g.focal, 0, -260);
   const rest = drawn.filter((o) => o !== g.focal);
   let left = -1, slot = 0;
@@ -197,7 +209,7 @@ export function composeStory() {
     back: () => ({ x: (Math.random() < 0.5 ? -1 : 1) * W * (0.3 + Math.random() * 0.1), y: 0, z: -600 }),
     far: () => ({ x: (Math.random() - 0.5) * W * 0.4, y: 0, z: -1400 }),
   };
-  for (const item of story.add(t, has)) {
+  for (const item of same ? [] : story.add(t, has)) {
     if (!item) continue;
     const [label, where, size, col] = item;
     const at = spots[where]();

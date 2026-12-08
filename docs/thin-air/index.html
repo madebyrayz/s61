@@ -27,14 +27,14 @@
         <li><span>🖐</span>open = lift the pen</li>
         <li><span>✌️</span>two fingers = erase</li>
         <li><span>✨</span>stop 2 s → comes alive</li>
-        <li><span>✦</span>S = a 3D scene + story</li>
+        <li><span>🧊</span>3 = switch 2D / 3D</li>
         <li><span>🎙</span>T = talk: “add a moon”</li>
       </ul>
       <button id="go">Start camera</button>
       <small id="status">Everything runs on this computer. Nothing is uploaded.</small>
     </div>
 
-    <!-- the story the AI imagined for the scene (after ✦ Spatialize) -->
+    <!-- the story the AI imagined for the scene (3D mode) -->
     <div id="story" class="glass"><b id="story-title"></b><p id="story-text"></p></div>
 
     <div id="paused">paused</div>
@@ -48,11 +48,11 @@
       <li class="b"><span>✨</span>stop 2 s → comes alive</li>
       <li class="b c3"><span>🤲</span>pinch both hands = ribbon</li>
       <li class="b c3"><span>🖐</span>open hand = colour palette</li>
-      <li class="b c3"><span>🤏</span>pinch a 3D object = carry it</li>
+      <li class="b c3 mv"><span>🤏</span>pinch a 3D object = carry it</li>
       <li class="gm"><span>✊</span>pen on / off → comes alive</li>
       <li class="gm"><span>☝️</span>draw</li>
       <li><span>✌️</span>two fingers = erase</li>
-      <li class="b c3"><span>🗑</span>or carry a 3D object to the bin</li>
+      <li class="b c3 mv"><span>🗑</span>or carry a 3D object to the bin</li>
     </ul>
     </div>
 
@@ -70,30 +70,22 @@
       <ol id="sp-guesses"><li class="empty">Draw, then let go</li></ol>
     </aside>
 
-    <!-- the toolbar: what you see · actions (bring to life, spatialize, talk) · how drawings behave (switches) · sound · tools -->
+    <!-- the toolbar: overlay · 2D / 3D mode and talk · switches · sound · tools -->
     <div id="dock" class="glass">
       <button id="b-sight" title="Overlay: what the AI sees, names and confidence (V)">
         <svg viewBox="0 0 24 24"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>
         <span>Overlay</span>
       </button>
       <i class="sep"></i>
-      <button id="b-finish" title="Bring to life now: name what's drawn and animate it (Enter). Pinch drawings come alive by themselves after 2 s">
-        <svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg>
-        <span>Bring to life</span>
-      </button>
-      <button id="b-spatial" title="Spatialize: turn every drawing into a 3D scene with a story (S)">
-        <svg viewBox="0 0 24 24"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9Z"/><path d="M12 12 20 7.5M12 12v9M12 12 4 7.5"/></svg>
-        <span>Spatialize</span>
+      <!-- the mode: 2D line creatures (the earlier build) or the 3D world -->
+      <button id="b-mode" class="is3d" title="2D: drawings come alive as line creatures · 3D: drawings become solid models in a scene that keeps telling a story (3)">
+        <b class="m2">2D</b><b class="m3">3D</b>
       </button>
       <button id="b-talk" title="Talk: say what should change, like &quot;add a moon&quot; or &quot;make the cat bigger&quot; (T). Needs Chrome">
         <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
         <span>Talk</span>
       </button>
       <i class="sep"></i>
-      <button id="b-live" class="toggle active" title="Live 3D: draw in 3D and turn each drawing 3D as soon as it comes alive (3)">
-        <i class="knob"></i>
-        <span>Live 3D</span>
-      </button>
       <button id="b-refine" class="toggle active" title="Refine: your lines flow into a clean doodle of what the AI saw (R)">
         <i class="knob"></i>
         <span>Refine</span>
@@ -101,6 +93,10 @@
       <button id="b-filter" class="toggle active" title="Filter: drawings the AI sees as just a line, squiggle or zigzag disappear instead of coming alive (F)">
         <i class="knob"></i>
         <span>Filter</span>
+      </button>
+      <button id="b-move" class="toggle" title="Move: pinch or drag a 3D object to carry it, drop it on the bin to delete it (O). Off: objects stay put">
+        <i class="knob"></i>
+        <span>Move</span>
       </button>
       <button id="b-claude" class="toggle" title="Claude 3D: Claude builds each 3D model (needs python3 server.py and your sign-in) (A)">
         <i class="knob"></i>

@@ -161,7 +161,9 @@ const MOVES = {
   spin: 'star sun snowflake wheel donut clock compass ceiling_fan fan windmill bottlecap circle hurricane tornado',
   sway: 'tree palm_tree flower house_plant grass cactus bush leaf broccoli mushroom candle lantern streetlight floor_lamp',
   bounce: 'basketball soccer_ball baseball apple pear blueberry strawberry watermelon pineapple frog rabbit kangaroo',
-  walk: 'cat dog horse cow pig sheep lion tiger bear elephant giraffe zebra camel rhinoceros monkey panda mouse hedgehog squirrel raccoon snail ant spider scorpion snake crocodile penguin teddy-bear snowman',
+  walk: 'cat dog horse cow pig sheep lion tiger bear elephant giraffe zebra camel rhinoceros monkey panda mouse hedgehog squirrel raccoon snail ant spider scorpion snake crocodile penguin teddy-bear',
+  // things that stand still and only breathe: buildings, furniture, snowmen, mountains…
+  still: 'snowman house barn church castle hospital skyscraper tent lighthouse fence door ladder chair table bed couch mountain bench vase bucket cake birthday_cake television laptop piano',
 };
 const moveOf = {};
 for (const [m, list] of Object.entries(MOVES)) for (const l of list.split(' ')) moveOf[l] = m;
@@ -440,9 +442,39 @@ export function updateWorld(dt, paused) {
     }
     o.box = b;
   }
+  if (!paused) separate(dt);
   // the floor only shows once there is a 3D scene to stand on it
   if (floor) floor.material.opacity += ((objects.length ? 0.07 : 0) - floor.material.opacity) * Math.min(1, dt * 3);
   renderer.render(scene, camera);
+}
+
+// ── no overlapping: objects gently push each other apart ─────────────────────
+// Each object is treated as a box in the world (its real size this frame).
+// When two boxes overlap, both "homes" slide apart a little along the easier
+// direction (left/right or front/back), so after a moment nothing intersects.
+const wb = new THREE.Box3();
+function separate(dt) {
+  const list = objects.filter((o) => o.model && !o.grabbedBy && !o.orbit);
+  for (const o of list) { wb.setFromObject(o.holder); o.wmin = wb.min.clone(); o.wmax = wb.max.clone(); }
+  const k = Math.min(1, dt * 3);
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const a = list[i], b = list[j];
+    const ox = Math.min(a.wmax.x, b.wmax.x) - Math.max(a.wmin.x, b.wmin.x);
+    const oy = Math.min(a.wmax.y, b.wmax.y) - Math.max(a.wmin.y, b.wmin.y);
+    const oz = Math.min(a.wmax.z, b.wmax.z) - Math.max(a.wmin.z, b.wmin.z);
+    if (ox <= 0 || oy <= 0 || oz <= 0) continue;            // not touching
+    const gap = 8;                                           // a little air between
+    const ax = (a.wmin.x + a.wmax.x) / 2, bx = (b.wmin.x + b.wmax.x) / 2;
+    const az = (a.wmin.z + a.wmax.z) / 2, bz = (b.wmin.z + b.wmax.z) / 2;
+    if (ox <= oz * 1.5) {                                    // sideways is the short way out
+      const d = ((ox + gap) / 2) * k * (ax <= bx ? 1 : -1);
+      a.home.x -= d; b.home.x += d;
+    } else {                                                 // one steps back, one forward
+      const d = ((oz + gap) / 2) * k * (az <= bz ? 1 : -1);
+      a.home.z -= d; b.home.z += d;
+      a.home.z = Math.min(a.home.z, 120); b.home.z = Math.min(b.home.z, 120);
+    }
+  }
 }
 
 function animate(o, dt) {
@@ -465,9 +497,9 @@ function animate(o, dt) {
   }
   // wings flap, wheels and blades spin
   if (o.model) for (const p of o.model.parts) {
-    if (p.kind === 'spin') p.g.rotation[p.axis] -= dt * (o.move === 'drive' ? 6 * o.vx : 4);
-    else if (p.flapY) p.g.rotation.y = (p.kind === 'wingL' ? 1 : -1) * Math.sin(t * 9) * 0.9;
-    else p.g.rotation.x = (p.kind === 'wingL' ? 1 : -1) * Math.sin(t * 9) * 0.55;
+    if (p.kind === 'spin') p.g.rotation[p.axis] -= dt * (o.move === 'drive' ? 2.5 * Math.cos(t * 0.25) : 2);
+    else if (p.flapY) p.g.rotation.y = (p.kind === 'wingL' ? 1 : -1) * Math.sin(t * 6) * 0.6;
+    else p.g.rotation.x = (p.kind === 'wingL' ? 1 : -1) * Math.sin(t * 6) * 0.35;
   }
   // coming alive: a little pop
   const pop = age < 0.6 ? 1 + Math.sin((age / 0.6) * Math.PI) * 0.15 : 1;
@@ -481,39 +513,42 @@ function animate(o, dt) {
   const S = o.size, home = o.orbit && objects.includes(o.orbit)
     ? { x: o.orbit.holder.position.x, y: o.orbit.holder.position.y + (o.orbit.model?.half || o.orbit.size) * 0.9, z: o.orbit.holder.position.z } : o.home;
   let x = home.x, y = home.y, z = home.z;
+  // All motion is small and slow on purpose: things live where they stand.
   switch (o.move) {
-    case 'fly':     // a lazy figure-eight around where it was drawn, wings = bob
-      x += Math.sin(t * 0.5) * S * 1.2; y += Math.sin(t * 1.0) * S * 0.35 + Math.sin(t * 6) * 4;
-      z += Math.cos(t * 0.5) * S * 0.8;
-      g.rotation.y = Math.cos(t * 0.5) > 0 ? 0.4 : Math.PI - 0.4; g.rotation.z = Math.sin(t * 6) * 0.08;
+    case 'fly':     // a slow, small loop around its spot, with a gentle bob
+      x += Math.sin(t * 0.35) * S * 0.45; y += Math.sin(t * 0.7) * S * 0.12 + Math.sin(t * 5) * 2;
+      z += Math.cos(t * 0.35) * S * 0.3;
+      g.rotation.y = Math.cos(t * 0.35) * 0.5; g.rotation.z = Math.sin(t * 5) * 0.04;
       break;
-    case 'swim':    // back and forth, turning at each end, tail wag
-      x += Math.sin(t * 0.4) * S * 1.6; y += Math.sin(t * 1.3) * 6;
-      g.rotation.y = Math.cos(t * 0.4) > 0 ? 0 : Math.PI; g.rotation.z = Math.sin(t * 5) * 0.06;
+    case 'swim':    // drifts a little back and forth, tail wag
+      x += Math.sin(t * 0.3) * S * 0.5; y += Math.sin(t * 1.1) * 3;
+      g.rotation.y = Math.cos(t * 0.3) * 0.35; g.rotation.z = Math.sin(t * 4) * 0.03;
       break;
-    case 'drive': { // drive across the screen and come round again
-      const span = W + S * 4;
-      o.drive = (o.drive ?? 0) + dt * 120 * o.vx;
-      x = ((home.x + o.drive + span / 2) % span + span) % span - span / 2;
-      y += Math.abs(Math.sin(t * 9)) * 3;
-      g.rotation.y = o.vx > 0 ? 0 : Math.PI;
+    case 'drive': { // rolls slowly to and fro, wheels turning
+      o.drive = Math.sin(t * 0.25) * S * 0.6;
+      x += o.drive;
+      y += Math.abs(Math.sin(t * 7)) * 1;
+      g.rotation.y = Math.cos(t * 0.25) >= 0 ? 0 : Math.PI;
       break;
     }
-    case 'spin':
-      g.rotation.z -= dt * 0.8; g.rotation.y = Math.sin(t * 0.5) * 0.5;
+    case 'spin':    // suns, stars, wheels: a slow turn
+      g.rotation.z -= dt * 0.25;
       break;
-    case 'sway':
-      g.rotation.z = Math.sin(t * 1.2) * 0.12; g.rotation.y = Math.sin(t * 0.3) * 0.8;
+    case 'sway':    // plants: the top leans a tiny bit in the breeze
+      g.rotation.z = Math.sin(t * 0.9) * 0.035;
       break;
-    case 'bounce':
-      y += Math.abs(Math.sin(t * 2.6)) * S * 0.6; g.rotation.y += dt * 0.6;
+    case 'bounce':  // a soft little hop now and then
+      y += Math.max(0, Math.sin(t * 1.6)) ** 4 * S * 0.12;
       break;
-    case 'walk':    // trot left and right with a little hop
-      x += Math.sin(t * 0.35) * S * 1.4; y += Math.abs(Math.sin(t * 5)) * 6;
-      g.rotation.y = Math.cos(t * 0.35) > 0 ? 0.3 : Math.PI - 0.3;
+    case 'walk':    // shifts its weight and looks around, a few steps at most
+      x += Math.sin(t * 0.25) * S * 0.25; y += Math.abs(Math.sin(t * 2.5)) * 1.5;
+      g.rotation.y = Math.sin(t * 0.25) * 0.4;
       break;
-    default:        // anything else: float and slowly turn, to show it's 3D
-      y += Math.sin(t * 0.9) * 8; g.rotation.y = Math.sin(t * 0.35) * 0.9;
+    case 'still':   // stands still and only breathes (a snowman in the snow)
+      g.rotation.z = Math.sin(t * 0.6) * 0.012;
+      break;
+    default:        // anything else: barely floats and turns a little, to show it's 3D
+      y += Math.sin(t * 0.7) * 3; g.rotation.y = Math.sin(t * 0.25) * 0.3;
   }
   y += jolt * S * 0.8;
   g.rotation.x = jolt * Math.sin(t * 20) * 0.4;

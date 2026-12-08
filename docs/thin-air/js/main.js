@@ -11,15 +11,14 @@
 //               Gesture mode (G key, the older way):
 //                 ✊ fist pen on/off · ☝️ point draws · ✌️ two fingers erase
 //   3. LIVE     let every creature think and move (creatures.js + effects.js)
-//   2D → 3D     Two ways (the "Live 3D" button / key 3 switches):
-//               • Spatialize (default): you doodle in 2D, your doodles come
-//                 alive as flat line creatures; press ✦ Spatialize and every
-//                 doodle morphs into a 3D model placed in a 3D scene.
-//               • Live 3D: lines are 3D crayon tubes as you draw, and each
-//                 drawing turns into its 3D model as soon as you finish it.
+//   2D / 3D     the 2D / 3D button (key 3) switches the mode:
+//               • 2D: doodles come alive as flat line creatures.
+//               • 3D (default): lines are 3D crayon tubes as you draw; each
+//                 drawing becomes a solid 3D model, and the whole scene keeps
+//                 re-telling its story (story.js) as you add things.
 //               In 3D: pinch with both hands for a ribbon; hold one hand open
-//               for a colour palette on its fingertips; pinch a finished 3D
-//               object to carry it (drop it on the bin to delete it).
+//               for a colour palette on its fingertips; with Move on, pinch a
+//               3D object to carry it (drop it on the bin to delete it).
 //   SOUND       every recognised thing gets a synthesised voice (sounds.js)
 //   4. PAINT    clear the canvas and draw ink, creatures and the overlay
 // ─────────────────────────────────────────────────────────────────────────────
@@ -54,8 +53,8 @@ initWorld($('world'));
 resizeWorld();
 
 // ── app state ────────────────────────────────────────────────────────────────
-// crayon = Live 3D (draw 3D tubes; each drawing becomes 3D when finished)
-const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: true, refine: true, body: false, filter: true };
+// crayon = 3D mode (draw 3D tubes; each drawing becomes a 3D model when finished)
+const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: true, refine: true, body: false, filter: true, move: false };
 let lastGuess = null;    // newest top-5 guesses (for the overlay)
 let selected = null;     // drawing picked with the mouse (Delete removes it)
 const chips = [];        // name labels that fade in after a drawing comes alive
@@ -125,7 +124,7 @@ function finish(pen) {
   }
   if (ui.crayon) {
     const o = makeObject(pen.strokes, pen.ribbons, colOf(pen), top);
-    if (o) { chips.push({ o, t: performance.now() }); birth(o.label); }
+    if (o) { chips.push({ o, t: performance.now() }); birth(o.label); storySoon(); }
   } else {
     if (pen.strokes.length) {
       const c = spawn(pen.strokes, top, pen.ci);
@@ -162,8 +161,8 @@ function eraseAt(x, y, r = ERASER) {
 let mouse = null;
 canvas.addEventListener('pointerdown', (e) => {
   mouse = { x: e.clientX, y: e.clientY, moved: 0 };
-  // crayon mode: press on a 3D object to drag it around
-  if (!ui.erase) { const o = objectAt(e.clientX, e.clientY); if (o) { mouse.obj = o; o.grabbedBy = 'mouse'; return; } }
+  // Move switch on: press on a 3D object to drag it around (off: you just draw)
+  if (!ui.erase && ui.move) { const o = objectAt(e.clientX, e.clientY); if (o) { mouse.obj = o; o.grabbedBy = 'mouse'; return; } }
   if (ui.erase) eraseAt(e.clientX, e.clientY);
   else strokeStart(penOf(0), 'mouse', e.clientX, e.clientY, 0);
 });
@@ -189,6 +188,8 @@ addEventListener('pointerup', (e) => {
   if (mouse.moved < 4 && !ui.erase) {
     // a click: select a drawing; click it again → the AI's next guess
     delete pen.live.mouse;
+    const o = objectAt(e.clientX, e.clientY);          // (3D object, Move off)
+    if (o && o.guesses.length > 1) { setGuess(o, (o.gi + 1) % o.guesses.length); chips.push({ o, t: performance.now() }); mouse = null; return; }
     const c = creatureAt(e.clientX, e.clientY);
     if (c && c === selected) {
       setLabel(c, (c.gi + 1) % c.guesses.length);
@@ -226,21 +227,27 @@ function undo() {
   else if (last2d) removeLast();
 }
 function clear() { for (const k in pens) delete pens[k]; clearAll(); clearWorld(); selected = null; }
+// 2D / 3D mode.
+//   2D: the earlier build: drawings come alive as line creatures (Refine works here).
+//   3D: drawings become solid low-poly models in one scene, and the scene keeps
+//       re-telling its story as you add things. Switching 2D → 3D turns the 2D
+//       creatures into 3D models; the 3D scene waits, hidden, while you're in 2D.
 function toggleCrayon() {
   finishAll();
   ui.crayon = !ui.crayon;
   document.body.classList.toggle('crayon', ui.crayon);
-  $('b-live').classList.toggle('active', ui.crayon);
-  showPill(ui.crayon ? '🖍  Live 3D: each drawing turns 3D when you finish it' : '✎  Doodle in 2D, then press ✦ Spatialize', 0);
+  $('b-mode').classList.toggle('is3d', ui.crayon);
+  if (ui.crayon && creatures.length) { spatialize(); return; }
+  showPill(ui.crayon ? '🧊  3D: each drawing becomes a 3D model, and the scene keeps telling a story' : '✎  2D: drawings come alive as line creatures', 0);
 }
 
-// ✦ Spatialize: every 2D doodle-creature morphs into a 3D model in the scene
+// Spatialize (switching to 3D, or S): every 2D doodle-creature morphs into a 3D model
 function spatialize() {
   finishAll();
   const list = [...creatures];
   if (!list.length) {
     if (objects.some((o) => !o.added)) { tellStory(); return; }   // re-imagine the scene
-    showPill('Draw something first, then ✦ Spatialize', 0); return;
+    showPill('Draw something first', 0); return;
   }
   for (const c of list) {
     // rebuild the doodle's points where the creature is right now
@@ -253,6 +260,14 @@ function spatialize() {
   showPill(`✦  Spatializing ${list.length} drawing${list.length > 1 ? 's' : ''}…`, 0);
   // once the morphs are done, the AI arranges them into a little story
   setTimeout(tellStory, 1700);
+}
+// 3D mode: the scene keeps evolving by itself. A moment after each new drawing
+// turns 3D, the story is re-imagined with everything in it: objects glide to
+// new places, the light and weather change, the caption is rewritten.
+let storySoonTimer = 0;
+function storySoon() {
+  clearTimeout(storySoonTimer);
+  storySoonTimer = setTimeout(tellStory, 2200);   // wait for the model to build itself
 }
 let storyTimer = 0, storyAsk = 0;
 function showStory(title, caption) {
@@ -309,6 +324,14 @@ function toggleFilter() {
   $('b-filter').classList.toggle('active', ui.filter);
   showPill(ui.filter ? '〰  Filter on: plain lines and squiggles disappear' : '〰  Filter off: every mark comes alive, even a line', 0);
 }
+// Move: may people pick up and carry the 3D objects? (off by default, so a
+// pinch near an object always draws and the scene stays as the story set it)
+function toggleMove() {
+  ui.move = !ui.move;
+  $('b-move').classList.toggle('active', ui.move);
+  document.body.classList.toggle('moving', ui.move);
+  showPill(ui.move ? '✋  Move on: pinch or drag a 3D object to carry it' : '✋  Move off: objects stay put, pinching always draws', 0);
+}
 function toggleSound() {
   sound.on = !sound.on;
   unlockSound();
@@ -320,16 +343,15 @@ $('b-sight').onclick = toggleSight;
 $('lg-tab').onclick = () => document.body.classList.toggle('legend-open');
 $('b-play').onclick = togglePause;
 $('b-erase').onclick = toggleErase;
-$('b-finish').onclick = finishAll;
 $('b-undo').onclick = undo;
 $('b-clear').onclick = clear;
-$('b-live').onclick = toggleCrayon;
-$('b-spatial').onclick = spatialize;
+$('b-mode').onclick = toggleCrayon;
 $('b-sound').onclick = toggleSound;
 $('b-refine').onclick = toggleRefine;
 $('b-claude').onclick = toggleClaude;
 $('b-talk').onclick = toggleTalk;
 $('b-filter').onclick = toggleFilter;
+$('b-move').onclick = toggleMove;
 if (!voiceSupported) document.body.classList.add('no-voice');
 addEventListener('pointerdown', () => unlockSound(), { once: true });
 addEventListener('keydown', (e) => {
@@ -337,12 +359,13 @@ addEventListener('keydown', (e) => {
   if (k === ' ') { e.preventDefault(); togglePause(); }
   if (k === 'g') setMode(penMode === 'pinch' ? 'gesture' : 'pinch');
   if (k === '3') toggleCrayon();
-  if (k === 's') spatialize();
+  if (k === 's') { if (!ui.crayon) toggleCrayon(); else spatialize(); }   // S: (re)tell the 3D story
   if (k === 'm') toggleSound();
   if (k === 'r') toggleRefine();
   if (k === 'a') toggleClaude();
   if (k === 't') toggleTalk();
   if (k === 'f') toggleFilter();
+  if (k === 'o') toggleMove();
   if (k === 'b') { ui.body = !ui.body; showPill(ui.body ? '🧍  Drawings can land on people' : '✎  Drawings stay where you drew them', 0); }
   if (k === 'enter') finishAll();
   if (k === 'v') toggleSight();
@@ -462,7 +485,7 @@ function loop(now) {
     }
     syncLive(items, ribs);
   }
-  updateWorld(dt, ui.paused);
+  if (ui.crayon) updateWorld(dt, ui.paused);   // the 3D world sleeps in 2D mode
 
   // unfinished drawings: breathing gently until the pen goes off
   const pendingBoxes = [];
@@ -611,7 +634,7 @@ function pinchPen(hands, now) {
       continue;
     }
     // grab: the pinch started on a finished object
-    if (starting) {   // (only finished 3D objects can be picked up, never doodle lines)
+    if (starting && ui.move) {   // (only with Move on; only finished 3D objects, never doodle lines)
       const o = objectAt(b.x, b.y);
       if (o && !o.grabbedBy) { st.grab = o; o.grabbedBy = h.id; }
     }

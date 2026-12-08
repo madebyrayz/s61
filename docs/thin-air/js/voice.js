@@ -190,7 +190,7 @@ export function run(actions) {
     } else if (op === 'grow') {
       const k = Math.min(3, Math.max(0.3, parseFloat(v) || 1.5));
       const ts = targets(a.target);
-      for (const o of ts) o.grow = Math.min(4, Math.max(0.3, (o.grow || 1) * k));
+      for (const o of ts) { o.userGrow = (o.userGrow || 1) * k; o.grow = Math.min(4, Math.max(0.3, (o.grow || 1) * k)); }
       if (ts.length) said.push(k > 1 ? 'bigger' : 'smaller');
     } else if (op === 'move') {
       const d = { left: [-1, 0, 0], right: [1, 0, 0], up: [0, 1, 0], down: [0, -1, 0], closer: [0, 0, 1], farther: [0, 0, -1] }[v];
