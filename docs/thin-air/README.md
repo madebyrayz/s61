@@ -40,11 +40,17 @@ How the pinch stays steady: it is measured in real 3D and divided by the size of
 
 **Doodle → 3D (Harold and the Purple Crayon).** Two ways, switched with the **Live 3D** switch (key 3):
 
-- **Spatialize (default):** doodle in 2D; each doodle is named, refined and comes alive as a line creature. Press **Spatialize** (key S) and every doodle *becomes a solid 3D model* of what the AI recognised, built piece by piece in front of you. `js/solids.js` has a small low-poly recipe for **all 345 things DoodleNet knows**, made of clay-like shapes (balls, boxes, cylinders, cones, rings): a crab is a flat red shell with eight legs, two claws and eyes on stalks; a tree is a trunk with a round canopy; a car has wheels that turn. Then the AI composes a little scene with a title ("A sunny afternoon in the garden").
-- **Live 3D:** lines are 3D crayon tubes while you draw, and each drawing turns into its 3D model as soon as you finish.
+- **Live 3D (default):** lines are 3D crayon tubes while you draw, and each drawing turns into its 3D model as soon as you finish.
+- **2D, then Spatialize** (Live 3D off): doodle in 2D; each doodle is named, refined and comes alive as a line creature. Press **Spatialize** (key S) and every doodle *becomes a solid 3D model* of what the AI recognised, built piece by piece in front of you. `js/solids.js` has a small low-poly recipe for **all 345 things DoodleNet knows**, made of clay-like shapes (balls, boxes, cylinders, cones, rings): a crab is a flat red shell with eight legs, two claws and eyes on stalks; a tree is a trunk with a round canopy; a car has wheels that turn. Then the AI composes a little scene with a title ("A sunny afternoon in the garden"). Press S again any time to re-imagine the scene.
 - **Claude** (only when `server.py` has Claude): Claude writes a JSON list of shapes for the model (`server.py` → `js/solids.js` `buildSpec`), using your doodle as a hint for the pose. Off: our recipes are used and Claude only fills gaps. On: Claude builds every model. Every model Claude makes is saved in `models/claude/`, so it works offline next time.
 
 The AI then places each object in the scene: houses, trees, furniture, cars and animals stand on the floor; suns, clouds, birds and planes float up to the sky; fish and boats sit low. Then it animates them: wings flap, wheels and blades spin, cars drive, fish swim, trees sway. In 3D you can also pinch with both hands for a ribbon, hold one hand open for a colour palette (one person only), and pinch a 3D object to carry it; drop it on the 🗑 bin to delete it. Click an object to try the AI's next guess.
+
+**Stories.** Spatialize (S) looks at everything in the scene, picks a story that fits (garden, starry night, under the sea, village, road trip, sky, farm, cozy room, first snow), arranges the objects to tell it (the chair under the tree, the butterfly circling it), adds what's missing (a sun, stars, seaweed) and sets the light and weather. This part is rules, instant and offline (`js/story.js`). If `server.py` has Claude, Claude then writes a freer title and one-line caption that connects everything and may change the mood; it replaces the rule-based text a second or two later.
+
+**Talk (T).** Press 🎙 Talk and say what should change: "add a moon", "put a cat next to the tree", "make the crab bigger", "move the house left", "make the fish red", "the dog can fly", "make it night", "tell a story", "remove the car". Join several with "and". Chrome turns speech into text (Web Speech API; needs Chrome and the microphone). Simple word rules understand the common sentences instantly (`js/voice.js`); anything they don't understand goes to Claude through `server.py` (`/api/command`), which answers with the same kind of edits. Voice edits the 3D scene, so use it with Live 3D on or after Spatialize. Note: Chrome's speech recognition sends the audio to Google to transcribe.
+
+**Drawings land on people (B).** Off by default, so drawings stay where you drew them. Press B to let butterflies land on shoulders and hats sit on heads (2D drawings).
 
 When something comes alive its name and the AI's confidence float above it ("house 53% · or hexagon 17% · barn 14%"). **Overlay** (V) shows this for everything (tags never overlap), plus each person's number.
 
@@ -63,6 +69,9 @@ Several people can draw at once: each person is tracked and gets their own ink c
 | **S** / Spatialize | every drawing becomes a 3D model, then a little story |
 | **3** / Live 3D | each drawing becomes 3D as soon as you finish |
 | **A** / Claude | Claude builds every 3D model (needs `server.py` + sign-in) |
+| **T** / Talk | voice commands (Chrome) |
+| **F** / Filter | a drawing the AI sees as just a line, squiggle or zigzag (or below 8% sure) disappears instead of coming alive (on by default) |
+| **B** | drawings can land on people (off by default) |
 | **M** / Sound | sound on / off |
 | **E** / eraser button | mouse eraser |
 | **Space** / Pause | pause / play all animation |
@@ -81,7 +90,7 @@ The mouse also draws, so it works without a camera too.
 3. **Name** (`js/recognize.js`): when you turn the pen off, your strokes are painted into a 28×28 picture and fed to *DoodleNet*, a small neural network trained on Google's *Quick, Draw!* doodles (345 categories). It runs locally with TensorFlow.js. No internet, no API key.
 4. **Live** (`js/creatures.js`, `js/effects.js`): each drawing lives where you drew it. Its category gives it a tiny agent brain, reactions (startled → calm) and generated effects drawn in your ink (water from a hydrant, drips from ice cream, steam, flames, smoke, notes, rain, bubbles…). Brains: *flutter* (wander, choose a free landing spot on you, land, rest, take off when startled), *wear* (glue to your face and follow its tilt), *swim*, *sky*, *grow*, *fall*, *crawl*, *dangle*, *buzz*, *cruise*. Your own strokes are bent in 3D: wings fold towards you, bodies wave, stems sway. Anything else (345 things!) floats and slowly turns.
 5. **Refine** (`js/refine.js`): finds the closest clean Quick, Draw! drawing of the same thing and morphs your lines into it.
-6. **3D** (`js/world3d.js`, `js/solids.js`, `server.py`): three.js scene with the same camera as the ink; low-poly models from recipes or from Claude; scene placement and stories (`js/story.js`); sound (`js/sounds.js`).
+6. **3D** (`js/world3d.js`, `js/solids.js`, `server.py`): three.js scene with the same camera as the ink; low-poly models from recipes or from Claude; scene placement and stories (`js/story.js`); voice commands (`js/voice.js`); sound (`js/sounds.js`).
 7. **Show what it sees** (`js/sight.js`): the overlay draws the machine's perception and its intentions on top of the camera.
 
 Everything is stored in this folder (`lib/`, `models/`) so it runs offline. No build step.

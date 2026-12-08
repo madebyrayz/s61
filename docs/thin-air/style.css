@@ -69,7 +69,7 @@ body.running #dock { opacity: 1; }
 #dock button {
   display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px;
   border: 0; border-radius: 999px; background: transparent; color: var(--text);
-  font: 500 12px var(--font); cursor: pointer; transition: background 0.2s ease;
+  font: 500 12px var(--font); white-space: nowrap; cursor: pointer; transition: background 0.2s ease;
 }
 #dock button:hover { background: rgba(255, 255, 255, 0.1); }
 body.paper #dock button:hover { background: rgba(0, 0, 0, 0.06); }
@@ -186,4 +186,13 @@ body.clean #story { opacity: 0 !important; }
 #dock .toggle.active .knob { background: #5fd17a; }
 #dock .toggle.active .knob::after { transform: translateX(9px); }
 body:not(.ai-ready) #b-claude { display: none; }
-@media (max-width: 1100px) { #dock button span { display: none; } }
+/* narrow windows: icon buttons lose their words; switches keep theirs (a knob alone says nothing) */
+@media (max-width: 1340px) { #dock button:not(.toggle) span { display: none; } #dock button { padding: 0 9px; } }
+@media (max-width: 760px) { #dock button.toggle span { display: none; } }
+
+/* Talk: a soft red glow on the microphone while it listens */
+body.no-voice #b-talk { display: none; }
+#b-talk.active svg { stroke: #ff5a4e; animation: listen 1.4s ease-in-out infinite; }
+@keyframes listen { 50% { opacity: 0.45; } }
+/* Claude is rewriting the story: the card breathes */
+#story.thinking b { animation: listen 1.4s ease-in-out infinite; }

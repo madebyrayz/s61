@@ -31,7 +31,8 @@ import { view, project, unproject, drawLine, style, tickBoil, inkColour } from '
 import { creatures, spawn, setLabel, refineCreature, updateCreatures, drawCreatures, removeLast, clearAll, remove, creatureAt, tickDying, eraseCreatures, FAVOURITES } from './creatures.js';
 import { drawSight, updatePanel } from './sight.js';
 import { sound, unlockSound, birth, ambient } from './sounds.js';
-import { composeStory } from './story.js';
+import { composeStory, setMood } from './story.js';
+import { initVoice, toggleVoice, voiceSupported } from './voice.js';
 import { initWorld, resizeWorld, syncLive, makeObject, updateWorld, objects, objectAt, removeObject, clearWorld, nudge, startle, drop, setGuess, CRAYONS, ai } from './world3d.js';
 
 const $ = (id) => document.getElementById(id);
@@ -54,7 +55,7 @@ resizeWorld();
 
 // ── app state ────────────────────────────────────────────────────────────────
 // crayon = Live 3D (draw 3D tubes; each drawing becomes 3D when finished)
-const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: true, refine: true, body: false };
+const ui = { sight: false, paused: false, parallax: false, erase: false, crayon: true, refine: true, body: false, filter: true };
 let lastGuess = null;    // newest top-5 guesses (for the overlay)
 let selected = null;     // drawing picked with the mouse (Delete removes it)
 const chips = [];        // name labels that fade in after a drawing comes alive
@@ -106,6 +107,7 @@ function strokeEnd(pen, key) {
 }
 
 // Finish: name the drawing and turn it into a creature (2D) or object (3D).
+const NOT_A_THING = new Set(['line', 'squiggle', 'zigzag']);
 function finish(pen) {
   for (const k in pen.live) strokeEnd(pen, k);
   if (pen.ribbon) { if (pen.ribbon.length > 1) pen.ribbons.push(pen.ribbon); pen.ribbon = null; }
@@ -114,6 +116,13 @@ function finish(pen) {
   const guesses = flat.length ? classify(flat) : [];
   lastGuess = guesses;
   const top = guesses.length ? guesses : [{ label: pen.strokes.length ? 'doodle' : 'ribbon', p: 0 }];
+  // Filter (on by default): a drawing the AI only sees as a plain line, squiggle
+  // or zigzag (or barely recognises at all) is a stray mark, so it just fades away.
+  if (ui.filter && !pen.ribbons.length && guesses.length && (NOT_A_THING.has(guesses[0].label) || guesses[0].p < 0.08)) {
+    showPill(`〰  Just a ${NOT_A_THING.has(guesses[0].label) ? guesses[0].label : 'scribble'}: removed (F turns this filter off)`, pen.ci);
+    pen.strokes = []; pen.ribbons = [];
+    return;
+  }
   if (ui.crayon) {
     const o = makeObject(pen.strokes, pen.ribbons, colOf(pen), top);
     if (o) { chips.push({ o, t: performance.now() }); birth(o.label); }
@@ -245,15 +254,31 @@ function spatialize() {
   // once the morphs are done, the AI arranges them into a little story
   setTimeout(tellStory, 1700);
 }
-let storyTimer = 0;
-function tellStory() {
-  const st = composeStory();
-  if (!st) return;
-  $('story-title').textContent = st.title;
-  $('story-text').textContent = st.caption;
+let storyTimer = 0, storyAsk = 0;
+function showStory(title, caption) {
+  $('story-title').textContent = title;
+  $('story-text').textContent = caption;
   document.body.classList.add('story-on');
   clearTimeout(storyTimer);
-  storyTimer = setTimeout(() => document.body.classList.remove('story-on'), 9000);
+  storyTimer = setTimeout(() => document.body.classList.remove('story-on'), 10000);
+}
+function tellStory() {
+  const st = composeStory();          // rule-based: arranges the scene right away
+  if (!st) return;
+  showStory(st.title, st.caption);
+  if (!ai.ready) return;
+  // with Claude: ask for a freer story about the same things, and swap it in
+  const ask = ++storyAsk;
+  $('story').classList.add('thinking');
+  fetch('api/story', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: st.labels, draft: st.caption }) })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((out) => {
+      if (ask !== storyAsk || !out?.title) return;      // a newer story started meanwhile
+      if (out.mood && out.mood !== st.mood) setMood(out.mood);
+      showStory(out.title, out.caption);
+    })
+    .catch(() => {})
+    .finally(() => $('story').classList.remove('thinking'));
 }
 // Refine on: new drawings snap to a clean doodle. Turning it off brings every
 // living drawing back to exactly your own lines (and on again refines them).
@@ -271,6 +296,18 @@ function toggleClaude() {
   $('b-claude').classList.toggle('active', ai.always);
   for (const o of objects) if (!o.added) setGuess(o, o.gi);
   showPill(ai.always ? '✦  Claude builds every 3D model' : '✦  Built-in 3D models (Claude only fills gaps)', 0);
+}
+// 🎙 Talk: say what should change ("add a moon", "make the cat bigger")
+initVoice({ pill: (t) => showPill(t, 0), story: spatialize, clear: () => clear() });
+function toggleTalk() {
+  const on = toggleVoice();
+  $('b-talk').classList.toggle('active', on);
+}
+// Filter: stray lines and squiggles disappear instead of coming alive
+function toggleFilter() {
+  ui.filter = !ui.filter;
+  $('b-filter').classList.toggle('active', ui.filter);
+  showPill(ui.filter ? '〰  Filter on: plain lines and squiggles disappear' : '〰  Filter off: every mark comes alive, even a line', 0);
 }
 function toggleSound() {
   sound.on = !sound.on;
@@ -291,6 +328,9 @@ $('b-spatial').onclick = spatialize;
 $('b-sound').onclick = toggleSound;
 $('b-refine').onclick = toggleRefine;
 $('b-claude').onclick = toggleClaude;
+$('b-talk').onclick = toggleTalk;
+$('b-filter').onclick = toggleFilter;
+if (!voiceSupported) document.body.classList.add('no-voice');
 addEventListener('pointerdown', () => unlockSound(), { once: true });
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
@@ -301,6 +341,8 @@ addEventListener('keydown', (e) => {
   if (k === 'm') toggleSound();
   if (k === 'r') toggleRefine();
   if (k === 'a') toggleClaude();
+  if (k === 't') toggleTalk();
+  if (k === 'f') toggleFilter();
   if (k === 'b') { ui.body = !ui.body; showPill(ui.body ? '🧍  Drawings can land on people' : '✎  Drawings stay where you drew them', 0); }
   if (k === 'enter') finishAll();
   if (k === 'v') toggleSight();

@@ -6,13 +6,17 @@ server.py: serves Thin Air on localhost and, if you want, lets Claude build
 Run it from this folder:
     python3 server.py            # then open http://localhost:5201
 
-It does two jobs:
-  1. It serves the files, the same as `python3 -m http.server 5201`.
+It does these jobs:
+  1. It serves the files, the same as `python3 -m http.server 5201`, but tells
+     the browser never to keep old copies (so a normal reload is always fresh).
   2. POST /api/model {label, image}: asks Claude for a small low-poly model of
      that thing, as a JSON list of shapes (sphere, box, cylinder…). The page
      (js/solids.js → buildSpec) turns that list into real three.js meshes.
      Every answer is saved in models/claude/<label>.json, so the next time
      (and with no internet) it is instant.
+  3. POST /api/story {labels}: Claude names the scene and writes one line.
+  4. POST /api/command {text, scene, vocab}: a spoken sentence ("make the cat
+     bigger and add a moon") becomes a short list of scene edits.
 
 Claude is optional. Without it, the page uses its own built-in models.
 To turn it on:
@@ -89,19 +93,14 @@ def safe(label):
     return re.sub(r"[^a-zA-Z0-9_\-]", "_", label)[:60]
 
 
-def ask_claude(label, image_b64=None):
-    content = []
-    if image_b64:
-        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": image_b64}})
-        content.append({"type": "text", "text": f"Someone drew this doodle; a recogniser says it is a \"{label.replace('_', ' ')}\". Build a clean low-poly 3D model of a {label.replace('_', ' ')} (you may follow the pose of the doodle)."})
-    else:
-        content.append({"type": "text", "text": f"Build a clean low-poly 3D model of a {label.replace('_', ' ')}."})
+def call_claude(system, content, schema, max_tokens=16000):
+    """One Claude call that must answer with JSON matching `schema`."""
     params = dict(
         model=MODEL,
-        max_tokens=16000,
-        system=SYSTEM,
+        max_tokens=max_tokens,
+        system=system,
         messages=[{"role": "user", "content": content}],
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
+        output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
     )
     try:   # with a server-side fallback in case the main model declines
         resp = client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **params)
@@ -111,6 +110,91 @@ def ask_claude(label, image_b64=None):
         return None
     text = next((b.text for b in resp.content if b.type == "text"), "")
     return json.loads(text)
+
+
+def ask_claude(label, image_b64=None):
+    name = label.replace("_", " ")
+    content = []
+    if image_b64:
+        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": image_b64}})
+        content.append({"type": "text", "text": f"Someone drew this doodle; a recogniser says it is a \"{name}\". Build a clean low-poly 3D model of a {name} (you may follow the pose of the doodle)."})
+    else:
+        content.append({"type": "text", "text": f"Build a clean low-poly 3D model of a {name}."})
+    return call_claude(SYSTEM, content, SCHEMA)
+
+
+# ── stories: Claude names the scene and writes one line about it ─────────────
+MOODS = ["garden", "night", "sea", "village", "road", "sky", "farm", "room", "snow", "day"]
+STORY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "caption": {"type": "string"},
+        "mood": {"type": "string", "enum": MOODS},
+    },
+    "required": ["title", "caption", "mood"],
+    "additionalProperties": False,
+}
+STORY_SYSTEM = """You are the set designer of a live drawing app. People draw doodles in the air; they become little 3D toys in one shared scene. Given the things in the scene, invent a tiny, warm, surprising story that connects ALL of them.
+
+Answer with:
+- title: 2-6 words, like a picture-book page ("The crab who wanted to fly").
+- caption: ONE sentence, at most 24 words, present tense, that mentions every drawn thing by name and how they relate.
+- mood: the light and weather that fits best (garden = warm afternoon with falling leaves, night = moon and stars, sea = underwater with bubbles, village, road, sky, farm, room = cozy indoors, snow, day = plain bright day).
+No emoji, no quotes."""
+
+
+def ask_story(labels, draft):
+    things = ", ".join(l.replace("_", " ") for l in labels[:20])
+    text = f"Things in the scene: {things}."
+    if draft:
+        text += f" (A simple rule-based draft said: \"{draft}\". Do better.)"
+    return call_claude(STORY_SYSTEM, [{"type": "text", "text": text}], STORY_SCHEMA, 2000)
+
+
+# ── voice: a spoken sentence → a short list of scene edits ───────────────────
+OPS = ["add", "remove", "grow", "move", "color", "motion", "mood", "story", "clear"]
+COMMAND_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "actions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "enum": OPS},
+                    "target": {"type": "string"},
+                    "value": {"type": "string"},
+                },
+                "required": ["op", "target", "value"],
+                "additionalProperties": False,
+            },
+        },
+        "reply": {"type": "string"},
+    },
+    "required": ["actions", "reply"],
+    "additionalProperties": False,
+}
+COMMAND_SYSTEM = """You turn what someone SAYS into edits of a small 3D scene of doodles. Answer with a list of actions (usually 1 to 4) and a short friendly reply (at most 10 words).
+
+Each action has op, target and value (use "" when not needed):
+- add: value = the thing to add, as ONE label from the app's list (spaces as underscores, e.g. "hot_air_balloon"); target = an existing thing to put it next to, or "".
+- remove: target = the thing to remove.
+- grow: target = the thing; value = a size factor like "1.6" (bigger) or "0.6" (smaller).
+- move: target = the thing; value = left | right | up | down | closer | farther.
+- color: target = the thing; value = a hex colour like "#ff5a4e".
+- motion: target = the thing; value = fly | swim | walk | bounce | spin | sway | drive.
+- mood: value = garden | night | sea | village | road | sky | farm | room | snow | day.
+- story: tell a new story about the scene (no target).
+- clear: remove everything.
+target is a label of a thing in the scene, "all", or "last" (the newest). If the person asks for something the app cannot do, return no actions and say so kindly in the reply."""
+
+
+def ask_command(text, scene, vocab):
+    msg = (f"Things in the scene now (oldest first): {', '.join(scene) or 'nothing'}.\n"
+           f"Labels the app can add: {', '.join(vocab)}.\n"
+           f"The person said: \"{text}\"")
+    return call_claude(COMMAND_SYSTEM, [{"type": "text", "text": msg}], COMMAND_SCHEMA, 2000)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -139,32 +223,51 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(200, {"ai": client is not None, "model": MODEL if client else "", "cached": cached})
         return super().do_GET()
 
+    def read_json(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        return json.loads(self.rfile.read(min(n, 2_000_000)) or b"{}")
+
     def do_POST(self):
-        if not self.path.startswith("/api/model"):
-            return self.send_json(404, {"error": "not found"})
         try:
-            n = int(self.headers.get("Content-Length", "0"))
-            req = json.loads(self.rfile.read(min(n, 2_000_000)) or b"{}")
-            label = safe(str(req.get("label", "")))
-            if not label:
-                return self.send_json(400, {"error": "no label"})
-            path = os.path.join(CACHE, label + ".json")
-            if os.path.exists(path):                       # made before: instant
-                with open(path) as f:
-                    return self.send_json(200, json.load(f))
-            if client is None:
-                return self.send_json(503, {"error": "Claude is off"})
-            print(f"  asking Claude for a {label}…")
-            spec = ask_claude(label, req.get("image"))
-            if not spec or not spec.get("parts"):
-                return self.send_json(502, {"error": "no model"})
-            os.makedirs(CACHE, exist_ok=True)
-            with open(path, "w") as f:
-                json.dump(spec, f, separators=(",", ":"))
-            return self.send_json(200, spec)
+            if self.path.startswith("/api/model"):
+                return self.post_model(self.read_json())
+            if self.path.startswith("/api/story") or self.path.startswith("/api/command"):
+                if client is None:
+                    return self.send_json(503, {"error": "Claude is off"})
+                req = self.read_json()
+                if self.path.startswith("/api/story"):
+                    labels = [safe(str(l)) for l in req.get("labels", [])][:20]
+                    out = ask_story(labels, str(req.get("draft", ""))[:300]) if labels else None
+                else:
+                    text = str(req.get("text", ""))[:300]
+                    scene = [safe(str(l)) for l in req.get("scene", [])][:30]
+                    vocab = [safe(str(l)) for l in req.get("vocab", [])][:400]
+                    print(f"  voice: {text}")
+                    out = ask_command(text, scene, vocab) if text else None
+                return self.send_json(200 if out else 502, out or {"error": "no answer"})
+            return self.send_json(404, {"error": "not found"})
         except Exception as e:
             print("  Claude error:", e.__class__.__name__, e)
             return self.send_json(500, {"error": e.__class__.__name__})
+
+    def post_model(self, req):
+        label = safe(str(req.get("label", "")))
+        if not label:
+            return self.send_json(400, {"error": "no label"})
+        path = os.path.join(CACHE, label + ".json")
+        if os.path.exists(path):                       # made before: instant
+            with open(path) as f:
+                return self.send_json(200, json.load(f))
+        if client is None:
+            return self.send_json(503, {"error": "Claude is off"})
+        print(f"  asking Claude for a {label}…")
+        spec = ask_claude(label, req.get("image"))
+        if not spec or not spec.get("parts"):
+            return self.send_json(502, {"error": "no model"})
+        os.makedirs(CACHE, exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(spec, f, separators=(",", ":"))
+        return self.send_json(200, spec)
 
 
 if __name__ == "__main__":

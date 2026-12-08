@@ -45,6 +45,7 @@ async function load() {
 }
 
 export const recognizerReady = () => !!model;
+export const allLabels = () => labels;   // every name it knows (voice commands use it)
 
 // The categories that have a behaviour in creatures.js. When one of these is
 // close to the top guess we prefer it, because it makes the scene more alive.

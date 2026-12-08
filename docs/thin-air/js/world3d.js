@@ -323,7 +323,7 @@ export function setGuess(o, gi) {
 }
 function rebuild(o) {
   if (o.model) { o.group.remove(o.model.group); dispose(o.model.group); }
-  o.model = o.strokes.length || o.added ? buildModel(o) : null;
+  o.model = o.strokes.length || o.added || o.voice ? buildModel(o) : null;
   if (o.model) o.group.add(o.model.group);
   o.source = o.model ? o.model.source : '';
   o.known = o.source === 'recipe' || o.source === 'claude';

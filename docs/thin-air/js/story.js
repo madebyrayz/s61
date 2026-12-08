@@ -12,7 +12,8 @@
 //   4. writes a one-line caption.
 //
 // It's a set of story TEMPLATES with simple rules, so it runs instantly and
-// offline. (A language model could later write freer stories.)
+// offline. When the local server has Claude, Claude then writes a freer title
+// and caption (and may change the mood); see tellStory() in main.js.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { objects, spawnModel, placeAt, setAtmosphere, setLight, floorY, worldSize } from './world3d.js';
@@ -119,8 +120,21 @@ const FALLBACK = {
   line: (g) => [`${listOf(g.all.slice(0, 3)).replace(/^a/, 'A')} meet for the first time`, 'in a world drawn out of thin air.'],
 };
 
+// ── moods: the light and the little things in the air ───────────────────────
+// (voice commands like "make it night" and Claude's stories use these too)
+const MOODS = Object.fromEntries([...STORIES, FALLBACK].map((st) => [st.id, st.mood]));
+MOODS.day = { motes: null, light: [0xffffff, 0x50586a, 0xfff0d8, 1.05] };
+export const moodNames = Object.keys(MOODS);
+export function setMood(id) {
+  const m = MOODS[id];
+  if (!m) return false;
+  setAtmosphere(m.motes, 26, m.moteCol);
+  setLight(...m.light);
+  return true;
+}
+
 // ── compose ──────────────────────────────────────────────────────────────────
-// Returns { title, caption } after arranging the scene.
+// Returns { title, caption, mood, labels } after arranging the scene.
 export function composeStory() {
   const { W, H } = worldSize();
   // forget what the last story added, then look at what people drew
@@ -194,10 +208,9 @@ export function composeStory() {
   }
 
   // 3. the mood
-  setAtmosphere(story.mood.motes, 26, story.mood.moteCol);
-  setLight(...story.mood.light);
+  setMood(story.id);
 
   // 4. the caption
   const caption = story.line(g).filter(Boolean).join(', ');
-  return { title: story.title, caption: caption.charAt(0).toUpperCase() + caption.slice(1) };
+  return { title: story.title, caption: caption.charAt(0).toUpperCase() + caption.slice(1), mood: story.id, labels: drawn.map((o) => o.label) };
 }
