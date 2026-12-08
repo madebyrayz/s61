@@ -45,7 +45,7 @@ body.paper #brand { color: rgba(20, 20, 22, 0.5); }
 /* start card */
 #start {
   position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  width: min(380px, calc(100% - 32px)); padding: 30px 28px 24px; border-radius: 22px; text-align: center;
+  width: min(380px, calc(100% - 32px)); padding: 30px 28px 24px; border-radius: 18px; text-align: center;
   transition: opacity 0.5s ease, transform 0.5s ease;
 }
 #start.gone { opacity: 0; transform: translate(-50%, -46%); pointer-events: none; }
@@ -67,9 +67,9 @@ body.paper #brand { color: rgba(20, 20, 22, 0.5); }
 }
 body.running #dock { opacity: 1; }
 #dock button {
-  display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px;
+  display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px;
   border: 0; border-radius: 999px; background: transparent; color: var(--text);
-  font: 500 12.5px var(--font); cursor: pointer; transition: background 0.2s ease;
+  font: 500 12px var(--font); cursor: pointer; transition: background 0.2s ease;
 }
 #dock button:hover { background: rgba(255, 255, 255, 0.1); }
 body.paper #dock button:hover { background: rgba(0, 0, 0, 0.06); }
@@ -81,7 +81,6 @@ body.paper #dock button.active { background: rgba(0, 0, 0, 0.09); }
 
 body.clean #dock, body.clean #brand, body.clean #legend, body.clean #sight-panel { opacity: 0 !important; pointer-events: none; }
 
-@media (max-width: 520px) { #dock button span { display: none; } }
 
 /* play / pause */
 #b-play .i-play { display: none; }
@@ -99,11 +98,12 @@ body.is-paused #paused { opacity: 1; }
 .gestures li span { width: 20px; text-align: center; font-size: 15px; }
 #start .gestures { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin: -6px auto 22px; width: fit-content; text-align: left; }
 #legend {
-  position: fixed; left: 18px; bottom: 22px; padding: 6px; border-radius: 16px;
+  position: fixed; left: 18px; bottom: 22px; padding: 4px; border-radius: 999px;
   opacity: 0; transition: opacity 0.6s ease;
 }
 #legend ul { display: none; gap: 7px; padding: 8px 12px 8px 8px; }
 body.legend-open #legend ul { display: grid; }
+body.legend-open #legend { border-radius: 18px; }
 #lg-tab {
   display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 0; border-radius: 999px;
   background: transparent; color: var(--muted); font: 500 12px var(--font); cursor: pointer;
@@ -166,3 +166,24 @@ body:not(.crayon) #legend li.c3 { display: none; }
 #b-sound .i-off { display: none; }
 #b-sound.off .i-off { display: block; }
 #b-sound.off .i-on { display: none; }
+
+/* the story card, top centre */
+#story {
+  position: fixed; top: 58px; left: 50%; transform: translate(-50%, -8px); max-width: min(560px, calc(100% - 32px));
+  padding: 12px 18px; border-radius: 18px; text-align: center; opacity: 0; pointer-events: none;
+  transition: opacity 0.6s ease, transform 0.6s ease;
+}
+body.story-on #story { opacity: 1; transform: translate(-50%, 0); }
+#story b { display: block; font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; margin-bottom: 4px; }
+#story p { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+body.sight-on #story { opacity: 1; transform: translate(-50%, 0); }
+body.clean #story { opacity: 0 !important; }
+
+/* Live 3D is a switch: a little knob that slides when it's on */
+#dock .toggle .knob { position: relative; width: 22px; height: 13px; border-radius: 999px; background: rgba(255,255,255,0.2); transition: background 0.2s ease; }
+#dock .toggle .knob::after { content: ''; position: absolute; top: 2px; left: 2px; width: 9px; height: 9px; border-radius: 50%; background: #fff; transition: transform 0.2s ease; }
+#dock .toggle.active { background: transparent; }
+#dock .toggle.active .knob { background: #5fd17a; }
+#dock .toggle.active .knob::after { transform: translateX(9px); }
+body:not(.ai-ready) #b-claude { display: none; }
+@media (max-width: 1100px) { #dock button span { display: none; } }

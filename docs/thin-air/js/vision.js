@@ -143,8 +143,8 @@ const CONFIRM = { fist: 4, thumb: 5, peace: 3, point: 2, open: 2 };
 // MediaPipe doesn't promise the same order every frame, so we match each new
 // detection to the nearest one from the previous frame.
 let handTracks = [];      // [{ id, wrist, missing, … }]
-let personTracks = [];    // [{ id, slot, nose, missing, smooth }]
-let nextHandId = 1, nextPersonId = 1;
+let personTracks = [];    // [{ seat, seenN, missing, smooth }]
+let nextHandId = 1;
 
 function match(tracks, items, posOf, maxDist) {
   const used = new Set(), pairs = [];
@@ -161,18 +161,21 @@ function match(tracks, items, posOf, maxDist) {
   return pairs;
 }
 
-// ── remembering people: a light "who is this?" ───────────────────────────────
-// Real face recognition needs a heavy model. For a room of a few people a
-// much lighter trick works well: remember each person's LOOK, i.e. the
-// average colour of their top (between the shoulders and a bit below) and of
-// their hair (just above the eyes). When someone leaves and comes back, or
-// the body tracker loses them for a moment, we compare their look with the
-// people we remember and give them back the SAME id, number and colour.
+// ── who is who: SEATS ────────────────────────────────────────────────────────
+// Each person sits in a numbered SEAT: 1, 2 or 3. Your number and your colour
+// are your seat, and the pen keeps your drawing by seat too.
+//   • a newcomer takes the LOWEST free seat, so one person alone is always #1
+//   • a body must be seen for a few frames before it gets a seat (no ghosts)
+//   • if two seats are free, we pick the one whose remembered LOOK matches
+//     best: the average colour of the person's top and hair. That's a light
+//     stand-in for face recognition: when person #2 steps out and back in
+//     while #1 is still there, they get #2 back.
+const SEATS = 3;
+const seatLook = [];      // remembered look per seat
 const lookCanvas = document.createElement('canvas');
 lookCanvas.width = 96; lookCanvas.height = 54;
 const lookCtx = lookCanvas.getContext('2d', { willReadFrequently: true });
 let lookFrame = -1;
-const remembered = [];    // people who left: [{ id, slot, look, lostAt }]
 
 // average colour of a box (in 0..1 camera coordinates) → [r, g, b] 0..1
 function avgColour(x0, y0, x1, y1) {
@@ -219,47 +222,41 @@ export function updateVision(now) {
     const raw = p.landmarks || [];
     const bodies = raw.map((lm) => lm.map(map));
     bodies.forEach((b, i) => (b.raw = raw[i]));
-    const now2 = performance.now();
     for (const [pts, t] of match(personTracks, bodies, (b) => b[0], W * 0.25)) {
       let track = t;
       if (!track) {
-        // a newcomer: is it someone we remember? (same look, seen recently)
-        const look = lookOf(pts.raw);
-        let best = null, bd = 0.2;
-        for (const m of remembered) {
-          if (personTracks.some((q) => q.id === m.id) || now2 - m.lostAt > 120000) continue;
-          const d = look ? lookDist(look, m.look) : (remembered.length === 1 && now2 - m.lostAt < 3000 ? 0.1 : 1);
-          if (d < bd) { bd = d; best = m; }
-        }
-        if (best) {
-          remembered.splice(remembered.indexOf(best), 1);
-          track = { id: best.id, slot: best.slot, look: best.look, smooth: pts.map((q) => ({ ...q })) };
-        } else {
-          // someone new: the lowest colour slot nobody here (or remembered) uses
-          const taken = new Set([...personTracks, ...remembered].map((q) => q.slot));
-          let slot = 0; while (taken.has(slot)) slot++;
-          track = { id: nextPersonId++, slot, look, smooth: pts.map((q) => ({ ...q })) };
-        }
+        track = { seat: -1, seenN: 0, smooth: pts.map((q) => ({ ...q })) };
         personTracks.push(track);
       }
-      // keep the look up to date (slowly), so lighting changes don't fool it
-      if (frame % 30 === 0) {
-        const look = lookOf(pts.raw);
-        if (look) track.look = track.look ? track.look.map((v, i) => v + (look[i] - v) * 0.2) : look;
+      track.missing = 0; track.seen = frame; track.seenN++;
+      // a body seen for 3 pose frames in a row gets a seat
+      if (track.seat < 0 && track.seenN >= 3) {
+        const used = new Set(personTracks.map((q) => q.seat));
+        const free = [...Array(SEATS).keys()].filter((k) => !used.has(k));
+        if (free.length) {
+          const look = lookOf(pts.raw);
+          let seat = free[0];
+          if (look && free.length > 1) {
+            let bd = 0.22;
+            for (const k of free) if (seatLook[k]) { const d = lookDist(look, seatLook[k]); if (d < bd) { bd = d; seat = k; } }
+          }
+          track.seat = seat;
+          if (look && !seatLook[seat]) seatLook[seat] = look;
+        }
       }
-      track.missing = 0; track.seen = frame;
+      // keep the seat's look up to date (slowly), so lighting changes don't fool it
+      if (track.seat >= 0 && frame % 30 === 0) {
+        const look = lookOf(pts.raw), old = seatLook[track.seat];
+        if (look) seatLook[track.seat] = old ? old.map((v, i) => v + (look[i] - v) * 0.2) : look;
+      }
       pts.forEach((q, i) => { const s = track.smooth[i]; s.x += (q.x - s.x) * 0.5; s.y += (q.y - s.y) * 0.5; s.v = q.v; });
       track.pos = track.smooth[0];
     }
-    personTracks = personTracks.filter((t) => {
-      if (t.seen === frame || ++t.missing < 12) return true;
-      // gone: remember them for later
-      if (t.look) remembered.push({ id: t.id, slot: t.slot, look: t.look, lostAt: now2 });
-      else remembered.push({ id: t.id, slot: t.slot, look: [9, 9, 9, 9, 9, 9], lostAt: now2 });
-      if (remembered.length > 8) remembered.shift();
-      return false;
-    });
-    sense.people = personTracks.map((t) => ({ id: t.id, slot: t.slot, num: t.slot + 1, pts: t.smooth, anchors: anchorsOf(t.smooth) }));
+    // a person missing for ~0.8 s leaves their seat (it stays free for them)
+    personTracks = personTracks.filter((t) => t.seen === frame || ++t.missing < 12);
+    // id = seat number (1, 2, 3): stable, and the same as the number shown
+    sense.people = personTracks.filter((t) => t.seat >= 0)
+      .map((t) => ({ id: t.seat + 1, slot: t.seat, num: t.seat + 1, pts: t.smooth, anchors: anchorsOf(t.smooth) }));
   }
 
   // HANDS: every frame (they drive the pens, so they must be responsive)

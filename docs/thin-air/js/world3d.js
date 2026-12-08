@@ -21,13 +21,13 @@
 
 import * as THREE from '../lib/three.module.min.js';
 import { view } from './ink.js';
-import { modelLines } from './models3d.js';
+import { solidModel, buildSpec, pebble, hasRecipe } from './solids.js';
 
 // Crayon colours: one per person by default (yellow, red, blue, green, purple)
 export const CRAYONS = ['#ffd23f', '#ff5a4e', '#4aa8ff', '#5fd17a', '#b07bff', '#ffffff'];
 
 export const objects = [];        // finished drawings living in the world
-let renderer, scene, camera;
+let renderer, scene, camera, hemi, sunLight;
 let W = 1, H = 1;
 const RADIUS = 5;                 // tube thickness (px on the screen plane)
 
@@ -39,10 +39,11 @@ export function initWorld(canvas) {
   camera = new THREE.PerspectiveCamera(35, 1, 10, 30000);
 
   // light: soft sky light from above plus one "sun", so tubes look round
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x50586a, 1.7));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-  sun.position.set(-0.6, 1, 1.1);
-  scene.add(sun);
+  hemi = new THREE.HemisphereLight(0xffffff, 0x50586a, 1.7);
+  scene.add(hemi);
+  sunLight = new THREE.DirectionalLight(0xffffff, 2.2);
+  sunLight.position.set(-0.6, 1, 1.1);
+  scene.add(sunLight);
   resizeWorld();
 }
 
@@ -148,7 +149,7 @@ export function syncLive(items, ribbons) {
 }
 
 function dispose(obj) {
-  obj.traverse((o) => { if (o.geometry && o.geometry !== capGeo && o.geometry !== rodGeo) o.geometry.dispose(); });
+  obj.traverse((o) => { if (o.geometry && o.geometry !== capGeo && o.geometry !== rodGeo && !o.geometry.userData.shared) o.geometry.dispose(); });
 }
 
 // ── finished drawings become objects ─────────────────────────────────────────
@@ -174,85 +175,83 @@ const PLACE = {
 const placeOf = {};
 for (const [k, list] of Object.entries(PLACE)) for (const l of list.split(' ')) placeOf[l] = k;
 
-// Build the 3D model of `label` to fit a doodle of size dw × dh (px).
-// Returns { group, tubes (for the draw-on reveal), parts (wings, wheels) }.
-function buildModel(label, dw, dh, col, doodle3d) {
-  let lines = modelLines(label);
-  let s = 1;
-  if (lines) {
-    // fit the unit model to the doodle: same area on screen
-    const b = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9, z0: 1e9, z1: -1e9 };
-    for (const l of lines) for (const [x, y, z] of l) {
-      b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x); b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y); b.z0 = Math.min(b.z0, z); b.z1 = Math.max(b.z1, z);
-    }
-    const mw = Math.max(0.05, b.x1 - b.x0), mh = Math.max(0.05, b.y1 - b.y0);
-    s = Math.sqrt((Math.max(30, dw) * Math.max(30, dh)) / (mw * mh));
-    s = Math.min(s, 2.2 * Math.max(dw, dh) / Math.max(mw, mh));
-    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, cz = (b.z0 + b.z1) / 2;
-    lines = lines.map((l) => { const m = l.map(([x, y, z]) => new THREE.Vector3((x - cx) * s, (y - cy) * s, (z - cz) * s)); m.closed = l.closed; m.part = l.part; m.c = l.c && new THREE.Vector3((l.c[0] - cx) * s, (l.c[1] - cy) * s, (l.c[2] - cz) * s); return m; });
-  } else if (doodle3d) {
-    lines = doodle3d;      // unknown thing: your own doodle, made thick in 3D
-  } else return null;
+// ── the 3D model of a recognised drawing ────────────────────────────────────
+// Where a model comes from, best first:
+//   1. Claude's version (if the local server has Claude and has made one)
+//   2. our own low-poly recipe (solids.js), instant and offline
+//   3. your doodle puffed up into a soft pebble (things we have no model for)
+const aiSpecs = {};               // label → spec JSON from Claude (also cached on disk by server.py)
+const aiPending = {};             // label → Promise
+export const ai = { ready: false, always: false, model: '', cached: new Set() };
+fetch('api/status').then((r) => (r.ok ? r.json() : null)).then((st) => {
+  if (!st) return;
+  ai.cached = new Set(st.cached || []);       // models Claude made earlier (work offline)
+  if (st.ai) { ai.ready = true; ai.model = st.model; document.body.classList.add('ai-ready'); }
+}).catch(() => {});
 
-  const group = new THREE.Group(), tubes = [], parts = [];
-  const partGroups = {};
-  for (const l of lines) {
-    if (l.length < 2) continue;
-    // few points = a straight-edged shape (box, roof, sail): keep the corners
-    // sharp; many points = a curve: smooth it
-    let curve;
-    if (l.length <= 8) {
-      curve = new THREE.CurvePath();
-      const pts = l.closed ? [...l, l[0]] : l;
-      for (let i = 0; i < pts.length - 1; i++) curve.add(new THREE.LineCurve3(pts[i], pts[i + 1]));
-    } else curve = new THREE.CatmullRomCurve3(l, !!l.closed, 'catmullrom', 0.3);
-    const geo = new THREE.TubeGeometry(curve, Math.min(160, l.length * (l.length <= 8 ? 10 : 4)), RADIUS * 0.85, 7, false);
-    const mesh = new THREE.Mesh(geo, matOf(col));
-    geo.setDrawRange(0, 0);                  // hidden until it is drawn on
-    tubes.push(mesh);
-    let parent = group;
-    if (l.part === 'spin' && l.c) {
-      const key = 'spin' + l.c.toArray().map((v) => v.toFixed(1)).join();
-      if (!partGroups[key]) {
-        const g = new THREE.Group(); g.position.copy(l.c); group.add(g);
-        // flat in y (like helicopter blades) → spins around y; else around z
-        const ys = l.map((v) => v.y), flatY = Math.max(...ys) - Math.min(...ys) < 2;
-        partGroups[key] = g; parts.push({ g, kind: 'spin', axis: flatY ? 'y' : 'z' });
-      }
-      parent = partGroups[key];
-      mesh.position.sub(l.c);
-    } else if (l.part === 'wingL' || l.part === 'wingR') {
-      if (!partGroups[l.part]) {
-        const yAvg = l.reduce((a, v) => a + v.y, 0) / l.length;
-        const g = new THREE.Group(); g.position.set(0, yAvg, 0); group.add(g);
-        partGroups[l.part] = g; parts.push({ g, kind: l.part });
-      }
-      parent = partGroups[l.part];
-      mesh.position.y -= parent.position.y;
-    }
-    parent.add(mesh);
-    const joints = l.length <= 8 ? l : l.closed ? [] : [l[0], l[l.length - 1]];
-    for (const q of joints) {   // round crayon ends and corners
-      const cap = new THREE.Mesh(capGeo, matOf(col)); cap.position.copy(q).add(mesh.position); cap.scale.setScalar(RADIUS * 0.85); cap.visible = false;
-      parent.add(cap); mesh.userData.caps = (mesh.userData.caps || []).concat(cap);
-    }
-  }
-  // height of the model, for standing it on the floor
-  const bb = new THREE.Box3().setFromObject(group);
-  return { group, tubes, parts, half: (bb.max.y - bb.min.y) / 2 || dh / 2, s };
+function askClaude(label, image) {
+  if (aiSpecs[label]) return Promise.resolve(aiSpecs[label]);
+  return (aiPending[label] ??= fetch('api/model', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label, image }),
+  }).then((r) => (r.ok ? r.json() : null)).then((spec) => {
+    delete aiPending[label];
+    if (spec && spec.parts) aiSpecs[label] = spec;
+    return aiSpecs[label] || null;
+  }).catch(() => { delete aiPending[label]; return null; }));
 }
 
-// Your doodle pushed into 3D: a front copy and a back copy, joined by rungs
-function extrudeDoodle(strokes, c, depth) {
-  const out = [];
-  for (const st of strokes) {
-    const pts = st.map((p) => toV(p).sub(c));
-    if (pts.length < 2) continue;
-    const thin = pts.filter((_, i) => i % 2 === 0 || i === pts.length - 1);
-    out.push(thin.map((v) => v.clone().setZ(v.z + depth / 2)), thin.map((v) => v.clone().setZ(v.z - depth / 2)));
-    for (let i = 0; i < thin.length; i += 4) out.push([thin[i].clone().setZ(thin[i].z + depth / 2), thin[i].clone().setZ(thin[i].z - depth / 2)]);
+// Fit a unit model to a doodle of size dw × dh (px): same area on screen.
+function fitModel(m, dw, dh) {
+  const bb = new THREE.Box3().setFromObject(m.group);
+  const mw = Math.max(0.05, bb.max.x - bb.min.x), mh = Math.max(0.05, bb.max.y - bb.min.y);
+  let s = Math.sqrt((Math.max(40, dw) * Math.max(40, dh)) / (mw * mh));
+  s = Math.min(s, 2.2 * Math.max(dw, dh) / Math.max(mw, mh));
+  const c = bb.getCenter(new THREE.Vector3());
+  m.group.position.set(-c.x, -c.y, -c.z);
+  const fit = new THREE.Group();
+  fit.add(m.group);
+  fit.scale.setScalar(s);
+  // every piece pops in one after another (the "building itself" reveal)
+  const meshes = [];
+  m.group.traverse((q) => { if (q.isMesh) { q.userData.s0 = q.scale.clone(); q.scale.setScalar(0.0001); meshes.push(q); } });
+  return { group: fit, parts: m.parts, meshes, half: ((bb.max.y - bb.min.y) / 2) * s, s };
+}
+
+function buildModel(o) {
+  const label = o.label;
+  let m = null, source = '';
+  if (aiSpecs[label] && (ai.always || !hasRecipe(label))) { m = buildSpec(aiSpecs[label], o.col); source = 'claude'; }
+  if (!m) { m = solidModel(label, o.col); source = 'recipe'; }
+  if (!m && o.strokes.length) {
+    const pts = o.strokes.flat().map((p) => { const v = toV(p).sub(o.c); return { x: v.x, y: v.y }; });
+    m = pebble(pts, Math.max(24, o.size * 0.5), o.col); source = 'pebble';
+    if (m) m.flat = true;
   }
-  return out;
+  if (!m) return null;
+  if (m.flat) {   // the pebble is already the size you drew it
+    const meshes = []; m.group.traverse((q) => { if (q.isMesh) { q.userData.s0 = q.scale.clone(); q.scale.setScalar(0.0001); meshes.push(q); } });
+    const bb = new THREE.Box3().setFromObject(m.group);
+    return { group: m.group, parts: [], meshes, half: (bb.max.y - bb.min.y) / 2 || o.dh / 2, s: 1, source };
+  }
+  return { ...fitModel(m, o.dw, o.dh), source };
+}
+
+// a small picture of the doodle (for Claude to see the pose you drew)
+function doodlePNG(strokes) {
+  if (!strokes.length) return null;
+  const pts = strokes.flat().map((p) => toScreen(toV(p)));
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  const S = 160, k = (S - 20) / Math.max(1, x1 - x0, y1 - y0);
+  const cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, S, S); g.strokeStyle = '#000'; g.lineWidth = 3; g.lineCap = g.lineJoin = 'round';
+  for (const st of strokes) {
+    g.beginPath();
+    st.forEach((p, i) => { const q = toScreen(toV(p)); const x = 10 + (q.x - x0) * k, y = 10 + (q.y - y0) * k; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.stroke();
+  }
+  return cv.toDataURL('image/png').split(',')[1];
 }
 
 // Turn everything a person just drew into one object.
@@ -307,12 +306,27 @@ export function setGuess(o, gi) {
   const g = o.guesses[gi] || { label: o.strokes.length ? 'doodle' : 'ribbon', p: 0 };
   o.gi = gi; o.label = g.label; o.p = g.p;
   o.move = moveOf[o.label] || 'turn';
-  if (o.model) { o.group.remove(o.model.group); dispose(o.model.group); }
-  o.model = o.strokes.length ? buildModel(o.label, o.dw, o.dh, o.col, extrudeDoodle(o.strokes, o.c, Math.max(24, o.size * 0.35))) : null;
-  if (o.model) o.group.add(o.model.group);
-  o.known = !!modelLines(o.label);
+  rebuild(o);
   o.morph = 0;                               // 0 → 1: doodle becomes the model
   o.doodle.visible = true; o.doodle.scale.setScalar(1);
+  // Claude makes a better one if we have no recipe (or "Claude 3D" is on)
+  const canAsk = ai.ready || ai.cached.has(o.label);
+  if (canAsk && (o.strokes.length || ai.always) && (ai.always || !hasRecipe(o.label)) && !aiSpecs[o.label]) {
+    const label = o.label;
+    o.thinking = true;
+    askClaude(label, doodlePNG(o.strokes)).then((spec) => {
+      o.thinking = false;
+      if (!spec || o.label !== label || !objects.includes(o)) return;
+      rebuild(o); o.morph = Math.max(o.morph, 0.1);   // swap in Claude's model, pieces pop in again
+    });
+  }
+}
+function rebuild(o) {
+  if (o.model) { o.group.remove(o.model.group); dispose(o.model.group); }
+  o.model = o.strokes.length || o.added ? buildModel(o) : null;
+  if (o.model) o.group.add(o.model.group);
+  o.source = o.model ? o.model.source : '';
+  o.known = o.source === 'recipe' || o.source === 'claude';
   o.place = placeOf[o.label] || 'stay';
   settle(o);
 }
@@ -335,6 +349,7 @@ export function removeObject(o) {
 }
 export function clearWorld() {
   while (objects.length) removeObject(objects[0]);
+  setAtmosphere(null); setLight();
   for (const [k, e] of live) { scene.remove(e.mesh); dispose(e.mesh); live.delete(k); }
 }
 
@@ -350,6 +365,61 @@ export function objectAt(x, y, pad = 18) {
 export function nudge(o, dx, dy) { o.home.x += dx; o.home.y -= dy; o.holder.position.x += dx; o.holder.position.y -= dy; }
 // A fast hand flew past: jump and spin
 export function startle(o) { o.startle = 1; o.vx = -o.vx; }
+export const worldSize = () => ({ W, H });
+
+// A model the AI adds by itself (a sun for the garden, stars for the night…)
+//   at = THREE-style {x, y, z} world position, size = px
+export function spawnModel(label, at, size, col) {
+  const holder = new THREE.Group(), group = new THREE.Group(), doodle = new THREE.Group();
+  group.add(doodle); holder.add(group);
+  holder.position.set(at.x, at.y, at.z);
+  scene.add(holder);
+  const o = {
+    holder, group, doodle, col, size, dw: size, dh: size, c: new THREE.Vector3(), strokes: [], ribbons: [], added: true,
+    guesses: [{ label, p: 1 }], gi: 0, label: '', p: 0, model: null,
+    home: new THREE.Vector3(at.x, at.y, at.z), born: performance.now(), t: Math.random() * 10,
+    vx: Math.random() < 0.5 ? -1 : 1, startle: 0, grabbedBy: null, box: null,
+  };
+  setGuess(o, 0);
+  objects.push(o);
+  return o;
+}
+// Put an object somewhere new; it glides there (the animation follows home)
+export function placeAt(o, x, z, place) {
+  o.home.x = x; o.home.z = z;
+  if (place) o.place = place;
+  settle(o);
+}
+
+// ── atmosphere: little things floating in the air, and the colour of light ──
+const motes = [];   // { mesh, kind, v, t }
+const moteGeo = { leaf: new THREE.TorusGeometry(6, 1.6, 5, 10), bubble: new THREE.TorusGeometry(5, 1, 5, 12), spark: new THREE.SphereGeometry(2.4, 6, 5), snow: new THREE.SphereGeometry(2.6, 6, 5) };
+export function setAtmosphere(kind, n = 26, col = '#ffffff') {
+  for (const m of motes) scene.remove(m.mesh);
+  motes.length = 0;
+  if (!kind) return;
+  for (let i = 0; i < n; i++) {
+    const mesh = new THREE.Mesh(moteGeo[kind], matOf(col));
+    mesh.position.set((Math.random() - 0.5) * W * 1.1, (Math.random() - 0.5) * H, -Math.random() * 800);
+    scene.add(mesh);
+    motes.push({ mesh, kind, t: Math.random() * 10, v: 0.5 + Math.random() });
+  }
+}
+function updateMotes(dt) {
+  for (const m of motes) {
+    m.t += dt; const p = m.mesh.position;
+    if (m.kind === 'leaf') { p.y -= dt * 40 * m.v; p.x += Math.sin(m.t * 1.5) * dt * 40; m.mesh.rotation.set(m.t, m.t * 0.7, 0); if (p.y < floorY()) p.y = H / 2 + 20; }
+    else if (m.kind === 'bubble') { p.y += dt * 50 * m.v; p.x += Math.sin(m.t * 3) * dt * 15; if (p.y > H / 2 + 20) p.y = floorY(); }
+    else if (m.kind === 'snow') { p.y -= dt * 30 * m.v; p.x += Math.sin(m.t) * dt * 12; if (p.y < floorY()) p.y = H / 2 + 20; }
+    else { m.mesh.scale.setScalar(0.4 + Math.abs(Math.sin(m.t * 2 * m.v)) * 0.9); p.x += Math.sin(m.t * 0.7) * dt * 10; p.y += Math.cos(m.t * 0.9) * dt * 10; }
+  }
+}
+// warm afternoon, cool night, blue sea…: sky colour, ground colour, strength
+export function setLight(sky = 0xffffff, ground = 0x50586a, sun = 0xffffff, k = 1) {
+  hemi.color.set(sky); hemi.groundColor.set(ground); hemi.intensity = 1.7 * k;
+  sunLight.color.set(sun); sunLight.intensity = 2.2 * k;
+}
+
 // Dropped after being carried: settle back into the scene
 export function drop(o) { o.grabbedBy = null; settle(o); }
 
@@ -357,6 +427,7 @@ export function drop(o) { o.grabbedBy = null; settle(o); }
 const box3 = new THREE.Box3();
 export function updateWorld(dt, paused) {
   if (!renderer) return;
+  if (!paused) updateMotes(dt);
   for (const o of objects) {
     if (!paused) animate(o, dt);
     // screen box (for grabbing, erasing, labels)
@@ -385,26 +456,30 @@ function animate(o, dt) {
     o.doodle.scale.setScalar(Math.max(0.001, 1 - Math.max(0, (k - 0.15) / 0.6)));
     if (k > 0.75) o.doodle.visible = false;
     const reveal = Math.min(1, Math.max(0, (k - 0.1) / 0.8));
-    for (const m of o.model.tubes) {
-      const n = m.geometry.index.count;
-      m.geometry.setDrawRange(0, Math.floor((n * reveal) / 6) * 6);
-      if (m.userData.caps) for (const cap of m.userData.caps) cap.visible = reveal > 0.97;
-    }
+    const ms = o.model.meshes, n = ms.length;
+    ms.forEach((m, i) => {      // each piece pops in, one after another, with a little bounce
+      const t = Math.min(1, Math.max(0, (reveal - (i / n) * 0.6) / 0.4));
+      const e = t <= 0 ? 0.0001 : 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
+      m.scale.copy(m.userData.s0).multiplyScalar(Math.max(0.0001, e));
+    });
   }
   // wings flap, wheels and blades spin
   if (o.model) for (const p of o.model.parts) {
     if (p.kind === 'spin') p.g.rotation[p.axis] -= dt * (o.move === 'drive' ? 6 * o.vx : 4);
+    else if (p.flapY) p.g.rotation.y = (p.kind === 'wingL' ? 1 : -1) * Math.sin(t * 9) * 0.9;
     else p.g.rotation.x = (p.kind === 'wingL' ? 1 : -1) * Math.sin(t * 9) * 0.55;
   }
   // coming alive: a little pop
   const pop = age < 0.6 ? 1 + Math.sin((age / 0.6) * Math.PI) * 0.15 : 1;
-  g.scale.setScalar(pop);
+  o.growNow = (o.growNow ?? 1) + ((o.grow || 1) - (o.growNow ?? 1)) * Math.min(1, dt * 2);
+  g.scale.setScalar(pop * o.growNow);
   // startled: jump, spin, calm down
   o.startle = Math.max(0, o.startle - dt * 0.6);
   const jolt = o.startle * o.startle;
   if (o.grabbedBy) { g.rotation.y += dt * 1.5; return; }
 
-  const S = o.size, home = o.home;
+  const S = o.size, home = o.orbit && objects.includes(o.orbit)
+    ? { x: o.orbit.holder.position.x, y: o.orbit.holder.position.y + (o.orbit.model?.half || o.orbit.size) * 0.9, z: o.orbit.holder.position.z } : o.home;
   let x = home.x, y = home.y, z = home.z;
   switch (o.move) {
     case 'fly':     // a lazy figure-eight around where it was drawn, wings = bob

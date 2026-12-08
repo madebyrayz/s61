@@ -15,6 +15,7 @@
 
 import { project, drawLine } from './ink.js';
 import { updateEffects, drawEffects, HAS_EFFECT } from './effects.js';
+import { refineLocal, morphPlan, morphAt } from './refine.js';
 
 // ── the cast ─────────────────────────────────────────────────────────────────
 //   fold 'x'  = wings on the left and right (seen from above: butterfly, bat)
@@ -79,7 +80,7 @@ export function spawn(strokes, guesses, ci = 0) {
   const local = strokes.map((s) => s.map((p) => ({ x: (p.x - cx) / R, y: (p.y - cy) / R, z: (p.z - cz) / R })));
   const c = {
     id: nextId++, guesses, gi: 0, label: '', cfg: null, ci,
-    local, bounds: null,
+    local, raw: local, bounds: null, morph: null,
     home: { x: cx, y: cy, z: cz },                // where you drew it: it lives here
     pos: { x: cx, y: cy, z: cz }, vel: { x: 0, y: 0, z: 0 },
     size: R, drawn: R, yaw: 0, yawTo: 0, roll: 0, age: 0, phase: rand(0, 6.28),
@@ -108,6 +109,16 @@ export function setLabel(c, gi) {
   c.cfg = KINDS[c.label] || { b: 'stay' };
   c.state = 'born'; c.roll = 0; c.yaw = 0; c.yawTo = 0; c.fx = null;
   c.pos = { ...c.home }; c.vel = { x: 0, y: 0, z: 0 }; c.place = null; c.wearer = null; if (c.drawn) c.size = c.drawn;
+}
+
+// Refine: your lines flow into the closest clean Quick, Draw! drawing of the
+// same thing (refine.js). on = false flows back to exactly what you drew.
+export function refineCreature(c, on = true) {
+  const target = on ? refineLocal(c.raw, c.label) : c.raw;
+  if (!target) return false;
+  c.morph = { plan: morphPlan(c.local, target), t: 0 };
+  c.refined = on;
+  return true;
 }
 
 export function removeLast() { creatures.pop(); }
@@ -146,7 +157,7 @@ export function eraseCreatures(x, y, r) {
       if (run.length > 1) out.push(run);
     });
     if (changed) {
-      c.local = out;
+      c.local = out; c.raw = out; c.morph = null;
       c.proj = null;
       if (!out.length) remove(c); else { measure(c); c.fx = null; }
     }
@@ -415,6 +426,12 @@ export function updateCreatures(dt, world) {
   for (const c of creatures) {
     if (c.dying !== undefined) continue;
     c.age += dt;
+    if (c.morph) {             // lines flowing into the refined drawing
+      c.morph.t = Math.min(1, c.morph.t + dt / 0.9);
+      c.local = morphAt(c.morph.plan, c.morph.t);
+      if (c.morph.t >= 1) c.morph = null;
+      measure(c);
+    }
     reactTo(c, dt, world);
     (B[c.cfg.b] || B.stay)(c, dt, world);
     if (c.startle > 0.2 && c.cfg.b !== 'flutter' && c.cfg.b !== 'swim') c.intent = 'startled!';
