@@ -157,6 +157,7 @@ function eraseAt(x, y, r = ERASER, objectsToo = false) {
 }
 
 // ── mouse / trackpad: always "pen on"; ✨ button or Enter finishes ────────────
+const badges = {};   // per person: the smoothed spot for their number (Overlay)
 let mouse = null;
 canvas.addEventListener('pointerdown', (e) => {
   mouse = { x: e.clientX, y: e.clientY, moved: 0 };
